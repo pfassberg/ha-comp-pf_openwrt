@@ -4,7 +4,7 @@
   "codeowners": ["@pfassberg"],
   "config_flow": true,
   "documentation": "https://github.com/pfassberg/ha-comp-pf_openwrt",
-  "integration_type": "hub",
+  "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/pfassberg/ha-comp-pf_openwrt/issues",
   "requirements": ["asyncssh>=2.14.0"],
