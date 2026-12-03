@@ -57,7 +57,35 @@ function read_leases() {
 	return map;
 }
 
-// Discover AP-mode wifi interfaces as [{ ifname, ssid }].
+// Map an OpenWrt `encryption` value to a friendly security label.
+function security_label(enc) {
+	if (!enc || enc == 'none')
+		return 'Open';
+	let base = enc;
+	let plus = index(enc, '+');
+	if (plus >= 0)
+		base = substr(enc, 0, plus);
+	let m = {
+		psk: 'WPA',
+		psk2: 'WPA2',
+		'psk-mixed': 'WPA/WPA2',
+		sae: 'WPA3',
+		'sae-mixed': 'WPA2/WPA3',
+		owe: 'OWE',
+		'owe-transition': 'OWE',
+		wpa: 'WPA-Enterprise',
+		wpa2: 'WPA2-Enterprise',
+		wpa3: 'WPA3-Enterprise',
+		'wpa-mixed': 'WPA/WPA2-Enterprise',
+		wep: 'WEP',
+		'wep-open': 'WEP',
+		'wep-shared': 'WEP',
+	};
+	let r = m[base];
+	return r ? r : enc;
+}
+
+// Discover AP-mode wifi interfaces as [{ ifname, ssid, security }].
 function ap_ifaces() {
 	let out = [];
 	let w = call('network.wireless', 'status');
@@ -71,7 +99,11 @@ function ap_ifaces() {
 			let cfg = iface.config || {};
 			let mode = cfg.mode || 'ap';
 			if (iface.ifname && mode == 'ap')
-				push(out, { ifname: iface.ifname, ssid: cfg.ssid });
+				push(out, {
+					ifname: iface.ifname,
+					ssid: cfg.ssid,
+					security: security_label(cfg.encryption),
+				});
 		}
 	}
 	return out;
@@ -146,6 +178,7 @@ function do_snapshot() {
 				mac: lmac,
 				iface: ap.ifname,
 				ssid: ap.ssid,
+				security: ap.security,
 				hostname: lease.host,
 				ip: lease.ip,
 				signal: signal,
@@ -159,6 +192,7 @@ function do_snapshot() {
 }
 
 function do_signals() {
+	let leases = read_leases();
 	for (let ap in ap_ifaces()) {
 		let sig = assoc_map(ap.ifname);
 		let res = call('hostapd.' + ap.ifname, 'get_clients');
@@ -167,12 +201,17 @@ function do_signals() {
 		for (let mac in clients) {
 			let lmac = lc(mac);
 			let s = sig[lmac] || {};
+			let lease = leases[lmac] || {};
 			let signal = (s.signal != null) ? s.signal : clients[mac].signal;
-			if (signal == null && s.rx == null)
-				continue;
+			// Carry metadata so a freshly connected / roamed client is
+			// enriched within one interval even if the connect event was bare.
 			emit({
 				t: 'sta_signal',
 				mac: lmac,
+				iface: ap.ifname,
+				ssid: ap.ssid,
+				security: ap.security,
+				hostname: lease.host,
 				signal: signal,
 				rx_rate: s.rx,
 				tx_rate: s.tx,
@@ -202,6 +241,41 @@ function do_stats() {
 	});
 }
 
+// Per-interface octet counters from /proc/net/dev. Home Assistant derives the
+// average bits/s from the delta between successive readings.
+function do_traffic() {
+	let fh = fs.open('/proc/net/dev', 'r');
+	let ifaces = [];
+	if (fh) {
+		let n = 0;
+		while (true) {
+			let line = fh.read('line');
+			if (!line)
+				break;
+			n++;
+			if (n <= 2)
+				continue; // two header lines
+			let parts = split(trim(line), /:/);
+			if (length(parts) < 2)
+				continue;
+			let name = trim(parts[0]);
+			if (name == 'lo' || !length(name))
+				continue;
+			let nums = split(trim(parts[1]), /[ \t]+/);
+			if (length(nums) < 9)
+				continue;
+			// rx bytes = field 0, tx bytes = field 8.
+			push(ifaces, {
+				name: name,
+				rx_bytes: int(nums[0]),
+				tx_bytes: int(nums[8]),
+			});
+		}
+		fh.close();
+	}
+	emit({ t: 'iface_traffic', ifaces: ifaces, ts: now() });
+}
+
 let mode = ARGV[0] || 'snapshot';
 if (mode == 'hello')
 	do_hello();
@@ -211,3 +285,5 @@ else if (mode == 'signals')
 	do_signals();
 else if (mode == 'stats')
 	do_stats();
+else if (mode == 'traffic')
+	do_traffic();

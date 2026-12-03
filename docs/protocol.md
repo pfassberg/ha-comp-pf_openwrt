@@ -27,14 +27,18 @@ Every message has a type field `t`. Timestamps `ts` are Unix seconds.
 | `t`              | Fields | Meaning |
 |------------------|--------|---------|
 | `hello`          | `ver`, `host`, `board`, `release`, `mac`, `ifaces[]` | Device identity (sent once on connect). `mac` becomes the stable device key. |
-| `snapshot`       | `stations[]`, `counts{total, per_iface}` | Full current state. `stations[]` items: `mac`, `iface`, `ssid`, `hostname`, `ip`, `signal`. |
+| `snapshot`       | `stations[]`, `counts{total, per_iface}` | Full current state. `stations[]` items: `mac`, `iface`, `ssid`, `security`, `hostname`, `ip`, `signal`. |
 | `sta_connect`    | `mac`, `iface`, `ssid`, `hostname`, `ts` | A client associated. |
 | `sta_disconnect` | `mac`, `reason?`, `ts` | A client left. |
 | `sta_fail`       | `mac`, `kind`, `ts` | A failed/aborted attempt (`auth_failed`, `handshake_failed`, `deauthenticated`). |
-| `sta_signal`     | `mac`, `signal`, `rx_rate`, `tx_rate`, `ts` | Per-client signal (dBm) and rates (Mbit/s). Sent every `signal_interval` s (default 5). |
+| `sta_signal`     | `mac`, `iface`, `ssid`, `security`, `hostname`, `signal`, `rx_rate`, `tx_rate`, `ts` | Per-client signal (dBm), rates (Mbit/s) and metadata. Sent every `signal_interval` s (default 5). Also re-enriches ssid/security/hostname for freshly connected clients. |
+| `iface_traffic`  | `ifaces[]`, `ts` | Per-interface octet counters. `ifaces[]` items: `name`, `rx_bytes`, `tx_bytes`. Home Assistant derives average bits/s from the delta. Every `traffic_interval` s (default 5). |
 | `neigh`          | `ip`, `mac`, `state`, `ts` | IP ↔ MAC from `ip monitor neigh`. Correlates a client's IP address. |
 | `stats`          | `load[3]`, `mem_total`, `mem_free`, `uptime`, `ts` | CPU load (1/5/15 min), memory (bytes), uptime (s). Every `stats_interval` s. |
 | `ping`           | — | Keepalive (every 30 s). |
+
+`security` is a friendly label derived from the interface's `encryption`
+(`Open`, `OWE`, `WPA2`, `WPA3`, `WPA2/WPA3`, `WPA2-Enterprise`, …).
 | `error`          | `error` | A fatal problem (e.g. `auth`). The agent then closes. |
 
 ## Station identity

@@ -8,18 +8,23 @@ A small agent on each OpenWrt device pushes live data to Home Assistant over a
 plain TCP connection (newline-delimited JSON). **No MQTT, no cloud.** The
 integration creates all entities itself.
 
-> Status: **Fas 1 (MVP).** Core realtime pipeline, entities, discovery and the
-> on-device agent are in place. Failed-connection events, per-client traffic,
-> SSH-based install and a floor-plan view are on the roadmap below.
+> Status: **Fas 2.** Realtime pipeline, entities, discovery and the on-device
+> agent are in place, plus wifi connect/disconnect/**failed** events, per-client
+> security (WPA2/WPA3/OWE…), per-interface traffic, and SSH-based install. A
+> floor-plan view is on the roadmap below.
 
 ## Features
 
 - 🔎 **Auto-discovery** of OpenWrt devices via mDNS (`_pf-openwrt._tcp`).
 - 📶 **Per-client tracking** — a `device_tracker` per wifi client with the
-  **access point it's connected to**, SSID, IP and live **signal strength**
-  (updated every 5 s).
+  **access point it's connected to**, SSID, **security** (WPA2/WPA3/OWE/Open…),
+  IP, rates and live **signal strength** (updated every 5 s).
 - 🔢 **Client counts** — connected clients **per access point** and a **total**
   across the whole network.
+- 🚪 **Connect / disconnect / failed events** — an `event` entity per AP (and HA
+  bus events) for associations, drops and **failed/aborted** attempts.
+- 🔀 **Per-interface traffic** — in/out octets and average bits/s per interface,
+  every 5 s.
 - 🖥️ **Device health** — CPU load, free memory and online/offline per OpenWrt.
 - 📡 **Roaming aware** — a client that moves between APs stays a single entity;
   its "connected AP" just updates.
@@ -69,9 +74,14 @@ OpenWrt*. Add more OpenWrt devices any time via **Configure**.
 | `sensor` Total wifi clients | whole network | sum across all APs |
 | `sensor` Wifi clients | per OpenWrt | clients on that device |
 | `sensor` Load / Free memory | per OpenWrt | CPU load (1 min), free RAM |
+| `sensor` `<iface>` RX/TX, RX/TX rate | per interface | octets (total) + average bit/s, every 5 s |
 | `binary_sensor` Online | per OpenWrt | connectivity |
-| `device_tracker` | per client | home/not_home + `connected_ap`, `ssid`, `ip`, `signal` |
+| `event` Wifi events | per OpenWrt | `connected` / `disconnected` / `failed` |
+| `device_tracker` | per client | home/not_home + `connected_ap`, `ssid`, `security`, `ip`, `signal`, `rx_rate`, `tx_rate` |
 | `sensor` Signal | per client | dBm, updated every 5 s |
+
+Wifi events are also fired on the HA bus as `pf_openwrt_wifi_event` for
+automations.
 
 ## Dashboard
 
@@ -80,12 +90,12 @@ An example YAML dashboard (totals, per-AP, client list, signal) is in
 
 ## Roadmap
 
-- **Fas 2**: failed/aborted connection events as HA events, per-client traffic,
-  IP correlation surfaced on the tracker, install over SSH from the config flow,
-  diagnostics, unit tests, HACS/hassfest CI.
+- **Fas 2** (done): wifi connect/disconnect/**failed** events, per-client
+  **security**, **per-interface traffic** (octets + bit/s), IP correlation on the
+  tracker, **install over SSH** from the config flow, diagnostics, HACS/hassfest CI.
 - **Fas 3**: a floor-plan view (built-in *picture-elements*: AP icons with a live
-  client-count number on a drawing of your home), and optionally a graphical
-  network-topology card.
+  client-count number on a drawing of your home), per-client cumulative traffic,
+  and optionally a graphical network-topology card.
 
 ## Verifying the agent on the device
 

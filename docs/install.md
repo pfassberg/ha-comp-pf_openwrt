@@ -27,11 +27,13 @@ What it does: installs `socat`, `ucode` (+ `ucode-mod-ubus`, `ucode-mod-fs`),
 installs the agent files; writes `/etc/config/pf-openwrt`; advertises the
 service over mDNS (`umdns`); and starts a procd service.
 
-### Option B — let Home Assistant install it over SSH (Fas 2)
+### Option B — let Home Assistant install it over SSH
 
-In the integration's config flow, choose "Install agent" and enter the device's
-root password. Home Assistant runs the same steps for you. *(Planned for the
-next release.)*
+In the integration's config flow choose **"Install the agent over SSH"** and
+enter the device's host and root password. Home Assistant runs the same install
+steps for you and reads back the token automatically. The password is used only
+for the install and is not stored. (Requires the device to have internet access
+to fetch the install script.)
 
 ### Verify the agent
 

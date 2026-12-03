@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory
+from homeassistant.const import (
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+    UnitOfDataRate,
+    UnitOfInformation,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import PFOpenWrtConfigEntry
@@ -45,8 +51,19 @@ async def async_setup_entry(
     def _add_station(station: StationState) -> None:
         async_add_entities([PFStationSignalSensor(controller, station)])
 
+    @callback
+    def _add_iface(device_key: str, iface: str) -> None:
+        device = controller.devices.get(device_key)
+        if device is None:
+            return
+        async_add_entities(
+            PFIfaceTrafficSensor(controller, device, iface, metric)
+            for metric in TRAFFIC_METRICS
+        )
+
     controller.register_new_device_callback(_add_device)
     controller.register_new_station_callback(_add_station)
+    controller.register_new_iface_callback(_add_iface)
 
 
 class PFTotalClientsSensor(SensorEntity):
@@ -180,3 +197,86 @@ class PFStationSignalSensor(PFStationEntity, SensorEntity):
         """Signal is available while the station is connected."""
         station = self._station
         return station is not None and station.connected
+
+
+@dataclass(frozen=True, kw_only=True)
+class _TrafficMetric:
+    """Describes one per-interface traffic sensor."""
+
+    label: str
+    device_class: SensorDeviceClass
+    unit: str
+    state_class: SensorStateClass
+    suggested_unit: str | None = None
+    rate: bool = False
+
+
+TRAFFIC_METRICS: dict[str, _TrafficMetric] = {
+    "rx_bytes": _TrafficMetric(
+        label="RX",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        unit=UnitOfInformation.BYTES,
+        suggested_unit=UnitOfInformation.MEGABYTES,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+    ),
+    "tx_bytes": _TrafficMetric(
+        label="TX",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        unit=UnitOfInformation.BYTES,
+        suggested_unit=UnitOfInformation.MEGABYTES,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+    ),
+    "rx_bps": _TrafficMetric(
+        label="RX rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        unit=UnitOfDataRate.BITS_PER_SECOND,
+        state_class=SensorStateClass.MEASUREMENT,
+        rate=True,
+    ),
+    "tx_bps": _TrafficMetric(
+        label="TX rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        unit=UnitOfDataRate.BITS_PER_SECOND,
+        state_class=SensorStateClass.MEASUREMENT,
+        rate=True,
+    ),
+}
+
+
+class PFIfaceTrafficSensor(PFDeviceEntity, SensorEntity):
+    """Traffic counter / rate for one interface on an OpenWrt device."""
+
+    def __init__(
+        self,
+        controller: PFOpenWrtController,
+        device: DeviceState,
+        iface: str,
+        metric: str,
+    ) -> None:
+        """Initialise the sensor."""
+        super().__init__(controller, device)
+        self._iface = iface
+        self._metric = metric
+        m = TRAFFIC_METRICS[metric]
+        self._attr_name = f"{iface} {m.label}"
+        self._attr_unique_id = f"{device.key}_{iface}_{metric}"
+        self._attr_device_class = m.device_class
+        self._attr_native_unit_of_measurement = m.unit
+        self._attr_state_class = m.state_class
+        if m.suggested_unit:
+            self._attr_suggested_unit_of_measurement = m.suggested_unit
+        self._attr_icon = "mdi:swap-vertical"
+
+    @property
+    def native_value(self) -> float | int | None:
+        """Return the metric value for this interface."""
+        device = self._device
+        if device is None:
+            return None
+        traffic = device.traffic.get(self._iface)
+        if traffic is None:
+            return None
+        value = getattr(traffic, self._metric)
+        if TRAFFIC_METRICS[self._metric].rate:
+            return round(value)
+        return value

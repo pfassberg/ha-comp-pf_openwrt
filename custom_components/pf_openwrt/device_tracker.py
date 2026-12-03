@@ -70,7 +70,10 @@ class PFStationTracker(PFStationEntity, ScannerEntity):
         return {
             "connected_ap": station.ap_name,
             "ssid": station.ssid,
+            "security": station.security,
             "interface": station.iface,
             "signal": station.signal if station.connected else None,
+            "rx_rate": station.rx_rate if station.connected else None,
+            "tx_rate": station.tx_rate if station.connected else None,
             "random_mac": station.random_mac,
         }

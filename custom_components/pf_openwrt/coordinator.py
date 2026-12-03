@@ -25,6 +25,7 @@ from .const import (
     CONF_PORT,
     CONF_TOKEN,
     DEFAULT_PORT,
+    EVENT_WIFI,
     RECONNECT_MAX,
     RECONNECT_MIN,
     SIGNAL_DEVICE_UPDATE,
@@ -32,8 +33,18 @@ from .const import (
     SIGNAL_NEW_STATION,
     SIGNAL_STATION_UPDATE,
     SIGNAL_TOTAL_UPDATE,
+    SIGNAL_WIFI_EVENT,
+    WIFI_CONNECTED,
+    WIFI_DISCONNECTED,
+    WIFI_FAILED,
 )
-from .models import DeviceState, StationState, compute_station_id, is_random_mac
+from .models import (
+    DeviceState,
+    IfaceTraffic,
+    StationState,
+    compute_station_id,
+    is_random_mac,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +62,7 @@ class PFOpenWrtController:
         self._connections: dict[str, DeviceConnection] = {}
         self._new_device_cbs: list[Callable[[DeviceState], None]] = []
         self._new_station_cbs: list[Callable[[StationState], None]] = []
+        self._new_iface_cbs: list[Callable[[str, str], None]] = []
 
     # ------------------------------------------------------------------ setup
 
@@ -95,6 +107,21 @@ class PFOpenWrtController:
             cb(station)
 
     @callback
+    def register_new_iface_callback(
+        self, cb: Callable[[str, str], None]
+    ) -> None:
+        """Register a callback fired for every (device, interface) pair."""
+        self._new_iface_cbs.append(cb)
+        for device in list(self.devices.values()):
+            for iface in list(device.traffic):
+                cb(device.key, iface)
+
+    @callback
+    def _notify_new_iface(self, device_key: str, iface: str) -> None:
+        for cb in list(self._new_iface_cbs):
+            cb(device_key, iface)
+
+    @callback
     def _notify_new_device(self, device: DeviceState) -> None:
         async_dispatcher_send(
             self.hass, SIGNAL_NEW_DEVICE.format(self.entry_id), device.key
@@ -125,6 +152,38 @@ class PFOpenWrtController:
     @callback
     def _signal_total(self) -> None:
         async_dispatcher_send(self.hass, SIGNAL_TOTAL_UPDATE.format(self.entry_id))
+
+    @callback
+    def fire_wifi_event(
+        self,
+        ap_key: str,
+        event_type: str,
+        *,
+        mac: str | None,
+        hostname: str | None = None,
+        iface: str | None = None,
+        ssid: str | None = None,
+        kind: str | int | None = None,
+    ) -> None:
+        """Dispatch a wifi connect/disconnect/fail to the event entity and bus."""
+        device = self.devices.get(ap_key)
+        attrs = {
+            "event": event_type,
+            "device": device.name if device else ap_key,
+            "device_key": ap_key,
+            "mac": mac.lower() if mac else None,
+            "hostname": hostname,
+            "iface": iface,
+            "ssid": ssid,
+            "kind": kind,
+        }
+        async_dispatcher_send(
+            self.hass,
+            SIGNAL_WIFI_EVENT.format(self.entry_id, ap_key),
+            event_type,
+            attrs,
+        )
+        self.hass.bus.async_fire(EVENT_WIFI, {"entry_id": self.entry_id, **attrs})
 
     # --------------------------------------------------------- state mutation
 
@@ -157,17 +216,26 @@ class PFOpenWrtController:
     def _get_or_create_station(
         self, mac: str, hostname: str | None
     ) -> tuple[StationState, bool]:
+        mac_l = mac.lower()
         station_id = compute_station_id(mac, hostname)
         station = self.stations.get(station_id)
         if station is None:
+            # Reuse a station already tracking this MAC — e.g. a connect event
+            # carried the DHCP hostname (-> dhcp:<host> id) but this signal
+            # event did not, which would otherwise create a duplicate.
+            station = self._find_station_by_mac(mac_l)
+        if station is None:
             station = StationState(
                 station_id=station_id,
-                mac=mac.lower(),
+                mac=mac_l,
                 random_mac=is_random_mac(mac),
                 hostname=hostname,
             )
             self.stations[station_id] = station
             return station, True
+        # Keep the current MAC on the station so a randomised MAC that changed
+        # on reconnect still resolves to this stable (hostname-based) identity.
+        station.mac = mac_l
         return station, False
 
     @callback
@@ -179,6 +247,7 @@ class PFOpenWrtController:
         hostname: str | None = None,
         iface: str | None = None,
         ssid: str | None = None,
+        security: str | None = None,
         ip: str | None = None,
         signal: int | None = None,
         rx_rate: float | None = None,
@@ -195,6 +264,8 @@ class PFOpenWrtController:
             station.iface = iface
         if ssid is not None:
             station.ssid = ssid
+        if security is not None:
+            station.security = security
         if ip is not None:
             station.ip = ip
         if signal is not None:
@@ -408,6 +479,7 @@ class DeviceConnection:
                 hostname=sta.get("hostname"),
                 iface=sta.get("iface"),
                 ssid=sta.get("ssid"),
+                security=sta.get("security"),
                 ip=sta.get("ip"),
                 signal=sta.get("signal"),
                 connected=True,
@@ -439,24 +511,44 @@ class DeviceConnection:
         )
         device.client_count = self._count_on_device(device.key)
         self._controller.update_device(device.key)
+        self._controller.fire_wifi_event(
+            device.key,
+            WIFI_CONNECTED,
+            mac=msg["mac"],
+            hostname=msg.get("hostname"),
+            iface=msg.get("iface"),
+            ssid=msg.get("ssid"),
+        )
 
     @callback
     def _on_sta_disconnect(self, msg: dict) -> None:
         device = self._device()
         if device is None or not msg.get("mac"):
             return
+        station = self._controller._find_station_by_mac(msg["mac"])
+        hostname = station.hostname if station else None
         self._controller.station_gone(device.key, msg["mac"], msg.get("reason"))
         device.client_count = self._count_on_device(device.key)
         self._controller.update_device(device.key)
+        self._controller.fire_wifi_event(
+            device.key,
+            WIFI_DISCONNECTED,
+            mac=msg["mac"],
+            hostname=hostname,
+            kind=msg.get("reason"),
+        )
 
     @callback
     def _on_sta_fail(self, msg: dict) -> None:
-        # Failed connection attempts are surfaced as events in Fas 2; for now log.
-        _LOGGER.debug(
-            "Failed wifi attempt on %s: mac=%s kind=%s",
-            self._host,
-            msg.get("mac"),
-            msg.get("kind"),
+        device = self._device()
+        if device is None or not msg.get("mac"):
+            return
+        self._controller.fire_wifi_event(
+            device.key,
+            WIFI_FAILED,
+            mac=msg["mac"],
+            iface=msg.get("iface"),
+            kind=msg.get("kind"),
         )
 
     @callback
@@ -467,6 +559,10 @@ class DeviceConnection:
         self._controller.station_seen(
             device.key,
             msg["mac"],
+            hostname=msg.get("hostname"),
+            iface=msg.get("iface"),
+            ssid=msg.get("ssid"),
+            security=msg.get("security"),
             signal=msg.get("signal"),
             rx_rate=msg.get("rx_rate"),
             tx_rate=msg.get("tx_rate"),
@@ -494,6 +590,35 @@ class DeviceConnection:
             device.mem_total = int(msg["mem_total"])
         if msg.get("uptime") is not None:
             device.uptime = int(msg["uptime"])
+        self._controller.update_device(device.key)
+
+    @callback
+    def _on_iface_traffic(self, msg: dict) -> None:
+        device = self._device()
+        if device is None:
+            return
+        now_ts = float(msg.get("ts") or time.time())
+        new_ifaces: list[str] = []
+        for it in msg.get("ifaces", []):
+            name = it.get("name")
+            if not name:
+                continue
+            rx = int(it.get("rx_bytes", 0) or 0)
+            tx = int(it.get("tx_bytes", 0) or 0)
+            prev = device.traffic.get(name)
+            rx_bps = tx_bps = 0.0
+            if prev is not None and prev.ts and now_ts > prev.ts:
+                dt = now_ts - prev.ts
+                # Guard against counter resets (reboot / wrap).
+                if rx >= prev.rx_bytes:
+                    rx_bps = (rx - prev.rx_bytes) * 8 / dt
+                if tx >= prev.tx_bytes:
+                    tx_bps = (tx - prev.tx_bytes) * 8 / dt
+            device.traffic[name] = IfaceTraffic(name, rx, tx, rx_bps, tx_bps, now_ts)
+            if prev is None:
+                new_ifaces.append(name)
+        for name in new_ifaces:
+            self._controller._notify_new_iface(device.key, name)
         self._controller.update_device(device.key)
 
     @callback

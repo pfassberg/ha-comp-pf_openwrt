@@ -45,6 +45,18 @@ def compute_station_id(mac: str, hostname: str | None) -> str:
 
 
 @dataclass(slots=True)
+class IfaceTraffic:
+    """Traffic counters for one network interface on a device."""
+
+    iface: str
+    rx_bytes: int = 0
+    tx_bytes: int = 0
+    rx_bps: float = 0.0  # average bits/s over the last interval
+    tx_bps: float = 0.0
+    ts: float = 0.0
+
+
+@dataclass(slots=True)
 class DeviceState:
     """State for a single OpenWrt device."""
 
@@ -60,6 +72,7 @@ class DeviceState:
     mem_free: int | None = None
     uptime: int | None = None
     client_count: int = 0
+    traffic: dict[str, IfaceTraffic] = field(default_factory=dict)
 
     @property
     def load_1m(self) -> float | None:
@@ -78,6 +91,7 @@ class StationState:
     ip: str | None = None
     iface: str | None = None
     ssid: str | None = None
+    security: str | None = None  # Open, OWE, WPA2, WPA3, ...
     signal: int | None = None
     rx_rate: float | None = None
     tx_rate: float | None = None

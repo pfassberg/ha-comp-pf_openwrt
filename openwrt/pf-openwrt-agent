@@ -14,6 +14,7 @@
 COLLECT="${PF_COLLECT:-/usr/libexec/pf-openwrt-collect}"
 SIGNAL_INTERVAL="${PF_SIGNAL_INTERVAL:-5}"
 STATS_INTERVAL="${PF_STATS_INTERVAL:-30}"
+TRAFFIC_INTERVAL="${PF_TRAFFIC_INTERVAL:-5}"
 PING_INTERVAL="${PF_PING_INTERVAL:-30}"
 LEASES="/tmp/dhcp.leases"
 
@@ -121,6 +122,7 @@ parse_neigh() {
 
 # --- realtime producers ----------------------------------------------------
 ( while :; do collect signals; sleep "$SIGNAL_INTERVAL"; done ) | emit &
+( while :; do collect traffic; sleep "$TRAFFIC_INTERVAL"; done ) | emit &
 ( while :; do collect stats; sleep "$STATS_INTERVAL"; done ) | emit &
 ( logread -f 2>/dev/null | parse_logread ) | emit &
 ( ip monitor neigh 2>/dev/null | parse_neigh ) | emit &

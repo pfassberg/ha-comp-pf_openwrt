@@ -12,6 +12,7 @@ from .coordinator import PFOpenWrtController
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.DEVICE_TRACKER,
+    Platform.EVENT,
     Platform.SENSOR,
 ]
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -25,8 +26,14 @@ from .const import (
     DEFAULT_PORT,
     DOMAIN,
 )
+from .installer import InstallError, async_install_agent
+
+_LOGGER = logging.getLogger(__name__)
 
 TITLE = "PF OpenWrt"
+CONF_SSH_USERNAME = "ssh_username"
+CONF_PASSWORD = "password"
+CONF_SSH_PORT = "ssh_port"
 
 
 def _device_schema(defaults: dict | None = None) -> vol.Schema:
@@ -39,6 +46,20 @@ def _device_schema(defaults: dict | None = None) -> vol.Schema:
             ): int,
             vol.Optional(CONF_TOKEN, default=defaults.get(CONF_TOKEN, "")): str,
             vol.Optional(CONF_NAME, default=defaults.get(CONF_NAME, "")): str,
+        }
+    )
+
+
+def _install_schema() -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_HOST): str,
+            vol.Required(CONF_SSH_USERNAME, default="root"): str,
+            vol.Required(CONF_PASSWORD): str,
+            vol.Optional(CONF_SSH_PORT, default=22): int,
+            vol.Optional(CONF_PORT, default=DEFAULT_PORT): int,
+            vol.Optional(CONF_TOKEN, default=""): str,
+            vol.Optional(CONF_NAME, default=""): str,
         }
     )
 
@@ -90,20 +111,63 @@ class PFOpenWrtConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_abort(reason="device_added")
 
+    async def _create_or_add(self, device: dict) -> ConfigFlowResult:
+        """Create the single entry, or add the device to an existing one."""
+        entry = self._single_entry()
+        if entry is not None:
+            return await self._add_to_existing(entry, device)
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title=TITLE, data={CONF_DEVICES: [_clean(device)]}
+        )
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle a manually added device."""
+        """Let the user connect to a running agent or install one over SSH."""
+        return self.async_show_menu(
+            step_id="user", menu_options=["connect", "install"]
+        )
+
+    async def async_step_connect(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Connect to a device already running the agent."""
         if user_input is not None:
-            entry = self._single_entry()
-            if entry is not None:
-                return await self._add_to_existing(entry, user_input)
-            await self.async_set_unique_id(DOMAIN)
-            self._abort_if_unique_id_configured()
-            return self.async_create_entry(
-                title=TITLE, data={CONF_DEVICES: [_clean(user_input)]}
-            )
-        return self.async_show_form(step_id="user", data_schema=_device_schema())
+            return await self._create_or_add(user_input)
+        return self.async_show_form(step_id="connect", data_schema=_device_schema())
+
+    async def async_step_install(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Install the agent over SSH using the device's root password."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                result = await async_install_agent(
+                    user_input[CONF_HOST],
+                    user_input[CONF_SSH_USERNAME],
+                    user_input[CONF_PASSWORD],
+                    ssh_port=user_input.get(CONF_SSH_PORT, 22),
+                    port=user_input.get(CONF_PORT, DEFAULT_PORT),
+                    token=user_input.get(CONF_TOKEN) or None,
+                )
+            except InstallError as err:
+                _LOGGER.warning("Agent install failed: %s", err)
+                errors["base"] = "install_failed"
+            else:
+                return await self._create_or_add(
+                    {
+                        CONF_HOST: user_input[CONF_HOST],
+                        CONF_PORT: result["port"],
+                        CONF_TOKEN: result["token"],
+                        CONF_NAME: user_input.get(CONF_NAME, ""),
+                    }
+                )
+        return self.async_show_form(
+            step_id="install", data_schema=_install_schema(), errors=errors
+        )
 
     async def async_step_zeroconf(
         self, discovery_info: ZeroconfServiceInfo

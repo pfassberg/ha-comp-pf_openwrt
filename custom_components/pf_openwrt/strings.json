@@ -2,12 +2,33 @@
   "config": {
     "step": {
       "user": {
-        "title": "Add an OpenWrt device",
+        "title": "PF OpenWrt",
+        "description": "Connect to an OpenWrt device that already runs the agent, or install the agent over SSH using the device's root password.",
+        "menu_options": {
+          "connect": "Connect to a running agent",
+          "install": "Install the agent over SSH (root password)"
+        }
+      },
+      "connect": {
+        "title": "Connect to an OpenWrt device",
         "description": "Enter the address of an OpenWrt device running the PF OpenWrt agent. The agent listens on a TCP port; Home Assistant connects to it.",
         "data": {
           "host": "Host (IP address)",
           "port": "Port",
           "token": "Token (optional)",
+          "name": "Name (optional)"
+        }
+      },
+      "install": {
+        "title": "Install the agent over SSH",
+        "description": "Home Assistant will SSH into the device and install the agent. The password is used only for the install and is not stored.",
+        "data": {
+          "host": "Host (IP address)",
+          "ssh_username": "SSH username",
+          "password": "Root password",
+          "ssh_port": "SSH port",
+          "port": "Agent port",
+          "token": "Token (optional; generated if empty)",
           "name": "Name (optional)"
         }
       },
@@ -18,6 +39,9 @@
           "token": "Token (optional)"
         }
       }
+    },
+    "error": {
+      "install_failed": "The SSH install failed. Check the address, credentials and that the device has internet access, then try again."
     },
     "abort": {
       "already_configured": "This device is already configured.",

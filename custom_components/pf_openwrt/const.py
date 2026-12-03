@@ -35,3 +35,20 @@ SIGNAL_DEVICE_UPDATE: Final = f"{DOMAIN}_device_update_{{}}_{{}}"
 SIGNAL_NEW_STATION: Final = f"{DOMAIN}_new_station_{{}}"
 SIGNAL_STATION_UPDATE: Final = f"{DOMAIN}_station_update_{{}}_{{}}"
 SIGNAL_TOTAL_UPDATE: Final = f"{DOMAIN}_total_update_{{}}"
+# Fired for a wifi connect/disconnect/fail on a device. Formatted with entry id
+# and device key; payload is (event_type, attributes).
+SIGNAL_WIFI_EVENT: Final = f"{DOMAIN}_wifi_event_{{}}_{{}}"
+
+# Home Assistant bus event fired for every wifi connect/disconnect/fail.
+EVENT_WIFI: Final = f"{DOMAIN}_wifi_event"
+
+# Wifi event types exposed by the per-device event entity.
+WIFI_CONNECTED: Final = "connected"
+WIFI_DISCONNECTED: Final = "disconnected"
+WIFI_FAILED: Final = "failed"
+WIFI_EVENT_TYPES: Final = [WIFI_CONNECTED, WIFI_DISCONNECTED, WIFI_FAILED]
+
+# Base URL for the on-device install script (used by the SSH installer).
+RAW_BASE: Final = (
+    "https://raw.githubusercontent.com/pfassberg/ha-comp-pf_openwrt/main/openwrt"
+)

@@ -78,6 +78,28 @@ views:
         sort:
           method: state
 
+      # --- Interface traffic (bit/s) ---------------------------------------
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Interface throughput
+        filter:
+          include:
+            - entity_id: sensor.*_rx_rate
+            - entity_id: sensor.*_tx_rate
+        sort:
+          method: friendly_name
+
+      # --- Wifi events (connect / disconnect / failed) ---------------------
+      - type: logbook
+        title: Wifi events
+        hours_to_show: 48
+        target:
+          entity_id:
+            # list your per-AP event entities, e.g.:
+            # - event.ap_livingroom_wifi_events
+            - event.pf_openwrt_wifi_events
+
 # --- Future (Fas 3): a floor-plan with APs and their client counts ----------
 # When you have a floor-plan image, this built-in picture-elements card places
 # an AP icon with its live client count on the drawing — no custom card needed:
