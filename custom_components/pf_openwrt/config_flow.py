@@ -223,12 +223,17 @@ class PFOpenWrtOptionsFlow(OptionsFlow):
             entry.options.get(CONF_DEVICES) or entry.data.get(CONF_DEVICES) or []
         )
 
+    def __init__(self) -> None:
+        """Initialise the options flow."""
+        self._edit_host: str | None = None
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show the add/remove menu."""
+        """Show the add/edit/remove menu."""
         return self.async_show_menu(
-            step_id="init", menu_options=["add_device", "remove_device"]
+            step_id="init",
+            menu_options=["add_device", "edit_device", "remove_device"],
         )
 
     async def async_step_add_device(
@@ -241,6 +246,45 @@ class PFOpenWrtOptionsFlow(OptionsFlow):
             return self.async_create_entry(data={CONF_DEVICES: devices})
         return self.async_show_form(
             step_id="add_device", data_schema=_device_schema()
+        )
+
+    async def async_step_edit_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick a device to edit (e.g. to update its token)."""
+        devices = self._devices()
+        if not devices:
+            return self.async_abort(reason="no_devices")
+        if user_input is not None:
+            self._edit_host = user_input[CONF_HOST]
+            return await self.async_step_edit_device_values()
+        options = {
+            d[CONF_HOST]: f"{d.get(CONF_NAME) or d[CONF_HOST]} ({d[CONF_HOST]})"
+            for d in devices
+        }
+        return self.async_show_form(
+            step_id="edit_device",
+            data_schema=vol.Schema({vol.Required(CONF_HOST): vol.In(options)}),
+        )
+
+    async def async_step_edit_device_values(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the selected device's host, port, token and name."""
+        devices = self._devices()
+        current = next(
+            (d for d in devices if d[CONF_HOST] == self._edit_host), None
+        )
+        if current is None:
+            return self.async_abort(reason="no_devices")
+        if user_input is not None:
+            new_list = [
+                _clean(user_input) if d[CONF_HOST] == self._edit_host else d
+                for d in devices
+            ]
+            return self.async_create_entry(data={CONF_DEVICES: new_list})
+        return self.async_show_form(
+            step_id="edit_device_values", data_schema=_device_schema(current)
         )
 
     async def async_step_remove_device(

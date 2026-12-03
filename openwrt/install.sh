@@ -82,13 +82,22 @@ if [ ! -f /etc/config/pf-openwrt ]; then
 fi
 uci set pf-openwrt.main.port="$PF_PORT"
 
+# Token selection. On a reinstall, keep the existing token so Home Assistant
+# does not need reconfiguring; only generate a new one if none exists. An
+# explicit PF_TOKEN always wins; PF_NO_TOKEN=1 disables auth.
+EXISTING_TOKEN=$(uci -q get pf-openwrt.main.token 2>/dev/null || true)
 if [ "${PF_NO_TOKEN:-0}" = "1" ]; then
 	TOKEN=""
+	TOKEN_SOURCE="disabled"
+elif [ -n "${PF_TOKEN:-}" ]; then
+	TOKEN="$PF_TOKEN"
+	TOKEN_SOURCE="provided"
+elif [ -n "$EXISTING_TOKEN" ]; then
+	TOKEN="$EXISTING_TOKEN"
+	TOKEN_SOURCE="kept"
 else
-	TOKEN="${PF_TOKEN:-}"
-	if [ -z "$TOKEN" ]; then
-		TOKEN=$(tr -dc 'a-zA-Z0-9' </dev/urandom 2>/dev/null | head -c 24)
-	fi
+	TOKEN=$(tr -dc 'a-zA-Z0-9' </dev/urandom 2>/dev/null | head -c 24)
+	TOKEN_SOURCE="generated"
 fi
 uci set pf-openwrt.main.token="$TOKEN"
 uci commit pf-openwrt
@@ -119,8 +128,12 @@ fi
 say "done."
 say "port:  $PF_PORT"
 if [ -n "$TOKEN" ]; then
-	say "token: $TOKEN"
-	say "Enter this host, port and token in the Home Assistant PF OpenWrt integration."
+	if [ "$TOKEN_SOURCE" = "kept" ]; then
+		say "token: $TOKEN (unchanged from the previous install -- no need to update Home Assistant)"
+	else
+		say "token: $TOKEN"
+		say "Enter this host, port and token in the Home Assistant PF OpenWrt integration."
+	fi
 else
 	say "token auth disabled."
 fi

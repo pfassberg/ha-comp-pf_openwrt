@@ -54,11 +54,28 @@
         "title": "PF OpenWrt",
         "menu_options": {
           "add_device": "Lägg till en enhet",
+          "edit_device": "Redigera en enhet (t.ex. uppdatera token)",
           "remove_device": "Ta bort en enhet"
         }
       },
       "add_device": {
         "title": "Lägg till en OpenWrt-enhet",
+        "data": {
+          "host": "Värd (IP-adress)",
+          "port": "Port",
+          "token": "Token (valfritt)",
+          "name": "Namn (valfritt)"
+        }
+      },
+      "edit_device": {
+        "title": "Redigera en enhet",
+        "data": {
+          "host": "Enhet att redigera"
+        }
+      },
+      "edit_device_values": {
+        "title": "Redigera enheten",
+        "description": "Uppdatera adress, port, token eller namn.",
         "data": {
           "host": "Värd (IP-adress)",
           "port": "Port",

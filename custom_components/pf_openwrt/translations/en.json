@@ -54,11 +54,28 @@
         "title": "PF OpenWrt",
         "menu_options": {
           "add_device": "Add a device",
+          "edit_device": "Edit a device (e.g. update token)",
           "remove_device": "Remove a device"
         }
       },
       "add_device": {
         "title": "Add an OpenWrt device",
+        "data": {
+          "host": "Host (IP address)",
+          "port": "Port",
+          "token": "Token (optional)",
+          "name": "Name (optional)"
+        }
+      },
+      "edit_device": {
+        "title": "Edit a device",
+        "data": {
+          "host": "Device to edit"
+        }
+      },
+      "edit_device_values": {
+        "title": "Edit the device",
+        "description": "Update the address, port, token or name.",
         "data": {
           "host": "Host (IP address)",
           "port": "Port",

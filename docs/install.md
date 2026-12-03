@@ -77,6 +77,23 @@ config pf-openwrt 'main'
 	option stats_interval '30'    # seconds between cpu/mem updates
 ```
 
+## Tokens and reinstalling
+
+Reinstalling the agent **keeps the existing token** — a fresh `install.sh` run
+only generates a new token when none is configured yet, or when you pass
+`PF_TOKEN`. So a reinstall normally needs no change in Home Assistant.
+
+To set a specific token: `PF_TOKEN=my-secret sh install.sh` (or via the env on
+the one-liner). To see the current token on the device:
+
+```sh
+uci get pf-openwrt.main.token
+```
+
+**Updating the token in Home Assistant** (if you changed it on the device):
+Settings → Devices & Services → **PF OpenWrt → Configure → Edit a device**, pick
+the device and enter the new token. Home Assistant reconnects automatically.
+
 ## Uninstall
 
 ```sh
