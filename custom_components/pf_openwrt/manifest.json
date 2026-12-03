@@ -1,0 +1,13 @@
+{
+  "domain": "pf_openwrt",
+  "name": "PF OpenWrt",
+  "codeowners": ["@pfassberg"],
+  "config_flow": true,
+  "documentation": "https://github.com/pfassberg/ha-comp-pf_openwrt",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/pfassberg/ha-comp-pf_openwrt/issues",
+  "requirements": [],
+  "version": "0.1.0",
+  "zeroconf": ["_pf-openwrt._tcp.local."]
+}

@@ -1,0 +1,129 @@
+#!/bin/sh
+# pf-openwrt-agent — PF OpenWrt streaming agent.
+#
+# socat runs one instance of this script per TCP connection, with stdin/stdout
+# wired to the socket (TCP-LISTEN:PORT,fork,reuseaddr EXEC:...). The script:
+#   1. optionally validates a token sent by Home Assistant as the first line,
+#   2. emits a one-shot hello + snapshot,
+#   3. streams realtime NDJSON: wifi connect/disconnect/fail (logread),
+#      IP<->MAC neighbours (ip monitor neigh), and periodic signal/stats.
+#
+# All producers funnel through a single FIFO + reader so NDJSON lines never
+# interleave. Data collection via ubus is delegated to pf-openwrt-collect.
+
+COLLECT="${PF_COLLECT:-/usr/libexec/pf-openwrt-collect}"
+SIGNAL_INTERVAL="${PF_SIGNAL_INTERVAL:-5}"
+STATS_INTERVAL="${PF_STATS_INTERVAL:-30}"
+PING_INTERVAL="${PF_PING_INTERVAL:-30}"
+LEASES="/tmp/dhcp.leases"
+
+log() { logger -t pf-openwrt-agent "$@" 2>/dev/null; }
+
+# --- optional token auth (first line from HA) ------------------------------
+if [ -n "$PF_TOKEN" ]; then
+	# Read one line with a short timeout; HA sends {"cmd":"auth","token":"..."}.
+	# busybox ash supports read -t. No auth line in time -> reject.
+	if IFS= read -r -t 5 authline 2>/dev/null; then
+		got=$(printf '%s' "$authline" | jsonfilter -e '@.token' 2>/dev/null)
+		if [ "$got" != "$PF_TOKEN" ]; then
+			printf '{"t":"error","error":"auth"}\n'
+			log "rejected connection: bad token"
+			exit 0
+		fi
+	else
+		printf '{"t":"error","error":"auth_timeout"}\n'
+		exit 0
+	fi
+fi
+
+# --- single-writer FIFO so concurrent producers never interleave -----------
+FIFO=$(mktemp -u /tmp/pfow.XXXXXX)
+mkfifo "$FIFO" 2>/dev/null || { printf '{"t":"error","error":"fifo"}\n'; exit 1; }
+# Hold the write end open for the whole script on fd 3.
+exec 3<>"$FIFO"
+
+cleanup() {
+	exec 3>&- 2>/dev/null
+	rm -f "$FIFO" 2>/dev/null
+	kill 0 2>/dev/null
+}
+trap cleanup EXIT INT TERM
+
+# Reader: FIFO -> stdout (the socket).
+cat "$FIFO" &
+
+# emit: copy stdin to the FIFO one whole line at a time (atomic per line).
+emit() {
+	while IFS= read -r l; do
+		[ -n "$l" ] && printf '%s\n' "$l"
+	done >&3
+}
+
+collect() { ucode -S "$COLLECT" "$1" 2>/dev/null; }
+
+lease_host() {
+	# $1 = mac -> prints a JSON string hostname, or null.
+	h=$(grep -i " $1 " "$LEASES" 2>/dev/null | awk '{print $4; exit}')
+	if [ -n "$h" ] && [ "$h" != "*" ]; then
+		printf '"%s"' "$h"
+	else
+		printf 'null'
+	fi
+}
+
+mac_of() {
+	printf '%s' "$1" | grep -oE '([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}' | head -n1 | tr 'A-F' 'a-f'
+}
+
+parse_logread() {
+	while IFS= read -r line; do
+		case "$line" in
+		*AP-STA-CONNECTED*)
+			mac=$(mac_of "$line")
+			ifc=$(printf '%s' "$line" | sed -nE 's/.* ([a-z0-9._-]+): AP-STA-CONNECTED.*/\1/p')
+			[ -n "$mac" ] && printf '{"t":"sta_connect","mac":"%s","iface":"%s","hostname":%s,"ts":%s}\n' \
+				"$mac" "$ifc" "$(lease_host "$mac")" "$(date +%s)"
+			;;
+		*AP-STA-DISCONNECTED*)
+			mac=$(mac_of "$line")
+			[ -n "$mac" ] && printf '{"t":"sta_disconnect","mac":"%s","ts":%s}\n' "$mac" "$(date +%s)"
+			;;
+		*"authentication failed"* | *"4-Way Handshake failed"* | *"deauthenticated due to"* | *"did not accept"*)
+			mac=$(mac_of "$line")
+			kind=auth_failed
+			case "$line" in
+			*"4-Way Handshake failed"*) kind=handshake_failed ;;
+			*"deauthenticated due to"*) kind=deauthenticated ;;
+			esac
+			[ -n "$mac" ] && printf '{"t":"sta_fail","mac":"%s","kind":"%s","ts":%s}\n' \
+				"$mac" "$kind" "$(date +%s)"
+			;;
+		esac
+	done
+}
+
+parse_neigh() {
+	while IFS= read -r line; do
+		case "$line" in
+		Deleted*) continue ;;
+		esac
+		mac=$(mac_of "$line")
+		[ -z "$mac" ] && continue
+		ip=$(printf '%s' "$line" | awk '{print $1}')
+		st=$(printf '%s' "$line" | grep -oE '(REACHABLE|STALE|DELAY|PROBE|PERMANENT|NOARP|FAILED)' | head -n1)
+		printf '{"t":"neigh","ip":"%s","mac":"%s","state":"%s","ts":%s}\n' \
+			"$ip" "$mac" "${st:-STALE}" "$(date +%s)"
+	done
+}
+
+# --- initial state ---------------------------------------------------------
+{ collect hello; collect snapshot; } | emit
+
+# --- realtime producers ----------------------------------------------------
+( while :; do collect signals; sleep "$SIGNAL_INTERVAL"; done ) | emit &
+( while :; do collect stats; sleep "$STATS_INTERVAL"; done ) | emit &
+( logread -f 2>/dev/null | parse_logread ) | emit &
+( ip monitor neigh 2>/dev/null | parse_neigh ) | emit &
+( while :; do printf '{"t":"ping"}\n'; sleep "$PING_INTERVAL"; done ) | emit &
+
+wait

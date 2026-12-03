@@ -1,0 +1,213 @@
+#!/usr/bin/env ucode
+// pf-openwrt-collect — short-lived ubus data collector for the PF OpenWrt agent.
+//
+// It performs ONE collection pass and exits, so it never runs an event loop and
+// is immune to the uloop/fs.popen child-reaping pitfall. The long-lived
+// streaming (logread, ip monitor) is handled by the shell agent instead.
+//
+// Mode is taken from the first argument (ARGV[0]):
+//   hello     one-shot device identity (board, mac, ap interfaces)
+//   snapshot  all currently connected stations + counts
+//   signals   per-station signal / rate (called every few seconds)
+//   stats     cpu load / memory / uptime
+//
+// Output is newline-delimited JSON (NDJSON) on stdout.
+'use strict';
+
+// require() (not ES6 import) + ARGV for the mode: both work in ucode's default
+// raw mode without extra flags, matching OpenWrt's own ucode examples.
+const ubus = require('ubus');
+const fs = require('fs');
+
+let u = ubus.connect();
+
+function emit(obj) {
+	printf('%J\n', obj);
+}
+
+function call(object, method, args) {
+	try {
+		return u.call(object, method, args || {});
+	} catch (e) {
+		return null;
+	}
+}
+
+function now() {
+	return time();
+}
+
+// Read /tmp/dhcp.leases into { mac: { ip, host } }.
+function read_leases() {
+	let map = {};
+	let fh = fs.open('/tmp/dhcp.leases', 'r');
+	if (!fh)
+		return map;
+	while (true) {
+		let line = fh.read('line');
+		if (!line)
+			break;
+		let p = split(trim(line), /[ \t]+/);
+		if (length(p) >= 4) {
+			let host = p[3];
+			map[lc(p[1])] = { ip: p[2], host: (host == '*' ? null : host) };
+		}
+	}
+	fh.close();
+	return map;
+}
+
+// Discover AP-mode wifi interfaces as [{ ifname, ssid }].
+function ap_ifaces() {
+	let out = [];
+	let w = call('network.wireless', 'status');
+	if (type(w) != 'object')
+		return out;
+	for (let radio in w) {
+		let ifs = w[radio].interfaces;
+		if (type(ifs) != 'array')
+			continue;
+		for (let iface in ifs) {
+			let cfg = iface.config || {};
+			let mode = cfg.mode || 'ap';
+			if (iface.ifname && mode == 'ap')
+				push(out, { ifname: iface.ifname, ssid: cfg.ssid });
+		}
+	}
+	return out;
+}
+
+// Map mac -> { signal, rx, tx } for one device via iwinfo (if available).
+function assoc_map(ifname) {
+	let m = {};
+	let r = call('iwinfo', 'assoclist', { device: ifname });
+	if (type(r) == 'object' && type(r.results) == 'array') {
+		for (let s in r.results) {
+			if (!s.mac)
+				continue;
+			let rx = (type(s.rx) == 'object') ? s.rx.rate : null;
+			let tx = (type(s.tx) == 'object') ? s.tx.rate : null;
+			m[lc(s.mac)] = {
+				signal: s.signal,
+				rx: (rx != null) ? (rx / 1000) : null, // kbit/s -> Mbit/s
+				tx: (tx != null) ? (tx / 1000) : null,
+			};
+		}
+	}
+	return m;
+}
+
+function first_mac() {
+	for (let dev in ['br-lan', 'eth0', 'eth0.1', 'lan', 'bond0']) {
+		let fh = fs.open('/sys/class/net/' + dev + '/address', 'r');
+		if (fh) {
+			let a = trim(fh.read('all'));
+			fh.close();
+			if (length(a))
+				return lc(a);
+		}
+	}
+	return null;
+}
+
+function do_hello() {
+	let b = call('system', 'board') || {};
+	let ifaces = [];
+	for (let i in ap_ifaces())
+		push(ifaces, i.ifname);
+	emit({
+		t: 'hello',
+		ver: 1,
+		host: b.hostname,
+		board: b.model || b.board_name,
+		release: (type(b.release) == 'object') ? b.release.description : null,
+		mac: first_mac(),
+		ifaces: ifaces,
+	});
+}
+
+function do_snapshot() {
+	let leases = read_leases();
+	let stations = [];
+	let per_iface = {};
+	let total = 0;
+	for (let ap in ap_ifaces()) {
+		let sig = assoc_map(ap.ifname);
+		let res = call('hostapd.' + ap.ifname, 'get_clients');
+		let clients = (type(res) == 'object' && type(res.clients) == 'object')
+			? res.clients : {};
+		let n = 0;
+		for (let mac in clients) {
+			let lmac = lc(mac);
+			let lease = leases[lmac] || {};
+			let s = sig[lmac] || {};
+			let signal = (s.signal != null) ? s.signal : clients[mac].signal;
+			push(stations, {
+				mac: lmac,
+				iface: ap.ifname,
+				ssid: ap.ssid,
+				hostname: lease.host,
+				ip: lease.ip,
+				signal: signal,
+			});
+			n++;
+		}
+		per_iface[ap.ifname] = n;
+		total += n;
+	}
+	emit({ t: 'snapshot', stations: stations, counts: { total: total, per_iface: per_iface } });
+}
+
+function do_signals() {
+	for (let ap in ap_ifaces()) {
+		let sig = assoc_map(ap.ifname);
+		let res = call('hostapd.' + ap.ifname, 'get_clients');
+		let clients = (type(res) == 'object' && type(res.clients) == 'object')
+			? res.clients : {};
+		for (let mac in clients) {
+			let lmac = lc(mac);
+			let s = sig[lmac] || {};
+			let signal = (s.signal != null) ? s.signal : clients[mac].signal;
+			if (signal == null && s.rx == null)
+				continue;
+			emit({
+				t: 'sta_signal',
+				mac: lmac,
+				signal: signal,
+				rx_rate: s.rx,
+				tx_rate: s.tx,
+				ts: now(),
+			});
+		}
+	}
+}
+
+function do_stats() {
+	let info = call('system', 'info') || {};
+	let load = null;
+	if (type(info.load) == 'array' && length(info.load) >= 3)
+		load = [
+			int(info.load[0]) / 65536.0,
+			int(info.load[1]) / 65536.0,
+			int(info.load[2]) / 65536.0,
+		];
+	let mem = info.memory || {};
+	emit({
+		t: 'stats',
+		load: load,
+		mem_total: mem.total,
+		mem_free: mem.free,
+		uptime: info.uptime,
+		ts: now(),
+	});
+}
+
+let mode = ARGV[0] || 'snapshot';
+if (mode == 'hello')
+	do_hello();
+else if (mode == 'snapshot')
+	do_snapshot();
+else if (mode == 'signals')
+	do_signals();
+else if (mode == 'stats')
+	do_stats();

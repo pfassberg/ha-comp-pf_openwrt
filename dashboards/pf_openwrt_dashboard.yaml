@@ -1,0 +1,93 @@
+# PF OpenWrt — example Lovelace dashboard (YAML mode).
+#
+# This uses only built-in Home Assistant cards, plus the popular custom
+# "auto-entities" card (from HACS) to list wifi clients automatically. If you
+# don't want the HACS dependency, replace the auto-entities cards with plain
+# "entities" cards listing your device_tracker.* entities by hand.
+#
+# How to use:
+#   Settings -> Dashboards -> (⋮) -> Edit in YAML, or add as a new dashboard,
+#   then paste this content. Adjust entity ids to match your devices.
+
+title: PF OpenWrt
+views:
+  - title: Network
+    path: network
+    icon: mdi:lan
+    cards:
+      # --- Totals -----------------------------------------------------------
+      - type: horizontal-stack
+        cards:
+          - type: entity
+            entity: sensor.pf_openwrt_total_wifi_clients
+            name: Total clients
+            icon: mdi:account-group
+          - type: entity
+            entity: sensor.pf_openwrt_total_wifi_clients
+            name: Clients (24h)
+            # swap for a statistics graph if you enable long-term stats
+
+      - type: history-graph
+        hours_to_show: 24
+        title: Clients over time
+        entities:
+          - entity: sensor.pf_openwrt_total_wifi_clients
+
+      # --- Per access point -------------------------------------------------
+      # One glance card per OpenWrt device. The client-count + online +
+      # load/memory entities are grouped by HA under each OpenWrt device, so
+      # the quickest view is actually Settings -> Devices -> (your AP).
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Access points
+        filter:
+          include:
+            - entity_id: sensor.*_wifi_clients
+              options:
+                secondary_info: last-changed
+        sort:
+          method: friendly_name
+
+      # --- All wifi clients -------------------------------------------------
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Connected clients
+          state_color: true
+        filter:
+          include:
+            - domain: device_tracker
+              integration: pf_openwrt
+              state: home
+              options:
+                secondary_info: last-changed
+        sort:
+          method: state
+          reverse: true
+
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Signal strength (connected)
+        filter:
+          include:
+            - entity_id: sensor.*_signal
+              options:
+                secondary_info: last-changed
+        sort:
+          method: state
+
+# --- Future (Fas 3): a floor-plan with APs and their client counts ----------
+# When you have a floor-plan image, this built-in picture-elements card places
+# an AP icon with its live client count on the drawing — no custom card needed:
+#
+#   - type: picture-elements
+#     image: /local/floorplan.png
+#     elements:
+#       - type: state-label
+#         entity: sensor.ap_livingroom_wifi_clients
+#         style: {top: 32%, left: 45%, font-size: 18px, color: white}
+#       - type: state-icon
+#         entity: binary_sensor.ap_livingroom_online
+#         style: {top: 38%, left: 45%}

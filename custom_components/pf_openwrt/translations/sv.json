@@ -1,0 +1,56 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Lägg till en OpenWrt-enhet",
+        "description": "Ange adressen till en OpenWrt-enhet som kör PF OpenWrt-agenten. Agenten lyssnar på en TCP-port; Home Assistant ansluter till den.",
+        "data": {
+          "host": "Värd (IP-adress)",
+          "port": "Port",
+          "token": "Token (valfritt)",
+          "name": "Namn (valfritt)"
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "OpenWrt-enhet hittad",
+        "description": "Lägg till {name} ({host})? Ange agent-token om en är konfigurerad.",
+        "data": {
+          "token": "Token (valfritt)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Enheten är redan konfigurerad.",
+      "device_added": "OpenWrt-enheten lades till."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PF OpenWrt",
+        "menu_options": {
+          "add_device": "Lägg till en enhet",
+          "remove_device": "Ta bort en enhet"
+        }
+      },
+      "add_device": {
+        "title": "Lägg till en OpenWrt-enhet",
+        "data": {
+          "host": "Värd (IP-adress)",
+          "port": "Port",
+          "token": "Token (valfritt)",
+          "name": "Namn (valfritt)"
+        }
+      },
+      "remove_device": {
+        "title": "Ta bort OpenWrt-enheter",
+        "data": {
+          "hosts": "Enheter att ta bort"
+        }
+      }
+    },
+    "abort": {
+      "no_devices": "Det finns inga enheter att ta bort."
+    }
+  }
+}

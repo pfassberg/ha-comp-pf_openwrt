@@ -1,0 +1,56 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add an OpenWrt device",
+        "description": "Enter the address of an OpenWrt device running the PF OpenWrt agent. The agent listens on a TCP port; Home Assistant connects to it.",
+        "data": {
+          "host": "Host (IP address)",
+          "port": "Port",
+          "token": "Token (optional)",
+          "name": "Name (optional)"
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "OpenWrt device found",
+        "description": "Add {name} ({host})? Enter the agent token if one is configured.",
+        "data": {
+          "token": "Token (optional)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This device is already configured.",
+      "device_added": "The OpenWrt device was added."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PF OpenWrt",
+        "menu_options": {
+          "add_device": "Add a device",
+          "remove_device": "Remove a device"
+        }
+      },
+      "add_device": {
+        "title": "Add an OpenWrt device",
+        "data": {
+          "host": "Host (IP address)",
+          "port": "Port",
+          "token": "Token (optional)",
+          "name": "Name (optional)"
+        }
+      },
+      "remove_device": {
+        "title": "Remove OpenWrt devices",
+        "data": {
+          "hosts": "Devices to remove"
+        }
+      }
+    },
+    "abort": {
+      "no_devices": "There are no devices to remove."
+    }
+  }
+}
