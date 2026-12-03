@@ -252,6 +252,8 @@ class PFOpenWrtController:
         signal: int | None = None,
         rx_rate: float | None = None,
         tx_rate: float | None = None,
+        rx_bytes: int | None = None,
+        tx_bytes: int | None = None,
         connected: bool = True,
     ) -> None:
         """Record that a station is present on ``ap_key`` (connect/snapshot/signal)."""
@@ -274,6 +276,11 @@ class PFOpenWrtController:
             station.rx_rate = rx_rate
         if tx_rate is not None:
             station.tx_rate = tx_rate
+        # Guard against the old iwinfo bug that can report negative byte counts.
+        if rx_bytes is not None and rx_bytes >= 0:
+            station.rx_bytes = rx_bytes
+        if tx_bytes is not None and tx_bytes >= 0:
+            station.tx_bytes = tx_bytes
 
         station.connected = connected
         if connected:
@@ -566,6 +573,8 @@ class DeviceConnection:
             signal=msg.get("signal"),
             rx_rate=msg.get("rx_rate"),
             tx_rate=msg.get("tx_rate"),
+            rx_bytes=msg.get("rx_bytes"),
+            tx_bytes=msg.get("tx_bytes"),
             connected=True,
         )
 

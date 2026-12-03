@@ -90,6 +90,20 @@ views:
         sort:
           method: friendly_name
 
+      # --- Top clients by download ----------------------------------------
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Client traffic (download)
+        filter:
+          include:
+            - entity_id: sensor.*_download
+        sort:
+          method: state
+          numeric: true
+          reverse: true
+          count: 15
+
       # --- Wifi events (connect / disconnect / failed) ---------------------
       - type: logbook
         title: Wifi events

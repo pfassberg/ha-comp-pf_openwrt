@@ -1,0 +1,96 @@
+# PF OpenWrt — floor-plan view (built-in picture-elements card).
+#
+# Shows a drawing of your home with each access point marked and a live number
+# next to it for how many wifi clients are connected. No custom card needed.
+#
+# SETUP
+#  1. Put a floor-plan image in Home Assistant's www folder, e.g.
+#        <config>/www/floorplan.png
+#     It is then served at /local/floorplan.png
+#  2. For each OpenWrt device, find its client-count sensor entity id under
+#        Settings -> Devices & Services -> PF OpenWrt -> (the device)
+#     (named like sensor.<ap-name>_wifi_clients) and its online binary_sensor.
+#  3. Copy one "access point" block below per AP and set:
+#        - entity:  that AP's client-count sensor
+#        - top/left: the position on the image, in percent (0-100).
+#  4. Add this as a new dashboard (YAML mode) or a view, and tweak positions.
+#
+# Tip: temporarily set `top`/`left` and reload; nudge until each marker sits on
+# the right room. The state-label shows the number; the state-icon shows
+# online/offline and opens more-info on tap.
+
+title: PF OpenWrt — Floor plan
+views:
+  - title: Floor plan
+    path: floorplan
+    icon: mdi:floor-plan
+    cards:
+      - type: picture-elements
+        image: /local/floorplan.png
+        elements:
+          # ---- Access point 1 -------------------------------------------
+          - type: state-icon
+            entity: binary_sensor.ap_livingroom_online
+            icon: mdi:access-point
+            tap_action:
+              action: more-info
+            style:
+              top: 30%
+              left: 40%
+              "--mdc-icon-size": 34px
+          - type: state-label
+            entity: sensor.ap_livingroom_wifi_clients
+            prefix: "👥 "
+            tap_action:
+              action: more-info
+            style:
+              top: 38%
+              left: 40%
+              font-size: 15px
+              font-weight: bold
+              color: white
+              text-shadow: 0 0 4px black
+              background: rgba(0,0,0,0.45)
+              padding: 1px 6px
+              border-radius: 10px
+
+          # ---- Access point 2 -------------------------------------------
+          - type: state-icon
+            entity: binary_sensor.ap_garage_online
+            icon: mdi:access-point
+            tap_action:
+              action: more-info
+            style:
+              top: 62%
+              left: 72%
+              "--mdc-icon-size": 34px
+          - type: state-label
+            entity: sensor.ap_garage_wifi_clients
+            prefix: "👥 "
+            tap_action:
+              action: more-info
+            style:
+              top: 70%
+              left: 72%
+              font-size: 15px
+              font-weight: bold
+              color: white
+              text-shadow: 0 0 4px black
+              background: rgba(0,0,0,0.45)
+              padding: 1px 6px
+              border-radius: 10px
+
+          # ---- Total, as a header chip ----------------------------------
+          - type: state-label
+            entity: sensor.pf_openwrt_total_wifi_clients
+            prefix: "Total: "
+            style:
+              top: 6%
+              left: 50%
+              font-size: 16px
+              font-weight: bold
+              color: white
+              text-shadow: 0 0 4px black
+              background: rgba(0,0,0,0.55)
+              padding: 2px 10px
+              border-radius: 12px

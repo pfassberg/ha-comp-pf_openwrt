@@ -49,7 +49,13 @@ async def async_setup_entry(
 
     @callback
     def _add_station(station: StationState) -> None:
-        async_add_entities([PFStationSignalSensor(controller, station)])
+        async_add_entities(
+            [
+                PFStationSignalSensor(controller, station),
+                PFStationTrafficSensor(controller, station, "rx_bytes", "Download"),
+                PFStationTrafficSensor(controller, station, "tx_bytes", "Upload"),
+            ]
+        )
 
     @callback
     def _add_iface(device_key: str, iface: str) -> None:
@@ -197,6 +203,39 @@ class PFStationSignalSensor(PFStationEntity, SensorEntity):
         """Signal is available while the station is connected."""
         station = self._station
         return station is not None and station.connected
+
+
+class PFStationTrafficSensor(PFStationEntity, SensorEntity):
+    """Cumulative traffic (bytes) for a single wifi client."""
+
+    _attr_device_class = SensorDeviceClass.DATA_SIZE
+    _attr_native_unit_of_measurement = UnitOfInformation.BYTES
+    _attr_suggested_unit_of_measurement = UnitOfInformation.MEGABYTES
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(
+        self,
+        controller: PFOpenWrtController,
+        station: StationState,
+        metric: str,
+        label: str,
+    ) -> None:
+        """Initialise the sensor."""
+        super().__init__(controller, station)
+        self._metric = metric
+        self._attr_name = label
+        self._attr_icon = (
+            "mdi:download" if metric == "rx_bytes" else "mdi:upload"
+        )
+        self._attr_unique_id = f"sta_{station.station_id}_{metric}"
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the cumulative byte count."""
+        station = self._station
+        if station is None:
+            return None
+        return getattr(station, self._metric)
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -95,6 +95,8 @@ class StationState:
     signal: int | None = None
     rx_rate: float | None = None
     tx_rate: float | None = None
+    rx_bytes: int | None = None
+    tx_bytes: int | None = None
     connected: bool = False
     # Which OpenWrt device currently serves this station.
     ap_key: str | None = None

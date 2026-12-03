@@ -117,12 +117,16 @@ function assoc_map(ifname) {
 		for (let s in r.results) {
 			if (!s.mac)
 				continue;
-			let rx = (type(s.rx) == 'object') ? s.rx.rate : null;
-			let tx = (type(s.tx) == 'object') ? s.tx.rate : null;
+			let rxo = (type(s.rx) == 'object') ? s.rx : {};
+			let txo = (type(s.tx) == 'object') ? s.tx : {};
+			let rxr = rxo.rate;
+			let txr = txo.rate;
 			m[lc(s.mac)] = {
 				signal: s.signal,
-				rx: (rx != null) ? (rx / 1000) : null, // kbit/s -> Mbit/s
-				tx: (tx != null) ? (tx / 1000) : null,
+				rx: (rxr != null) ? (rxr / 1000) : null, // kbit/s -> Mbit/s
+				tx: (txr != null) ? (txr / 1000) : null,
+				rx_bytes: rxo.bytes,
+				tx_bytes: txo.bytes,
 			};
 		}
 	}
@@ -215,6 +219,8 @@ function do_signals() {
 				signal: signal,
 				rx_rate: s.rx,
 				tx_rate: s.tx,
+				rx_bytes: s.rx_bytes,
+				tx_bytes: s.tx_bytes,
 				ts: now(),
 			});
 		}

@@ -8,10 +8,10 @@ A small agent on each OpenWrt device pushes live data to Home Assistant over a
 plain TCP connection (newline-delimited JSON). **No MQTT, no cloud.** The
 integration creates all entities itself.
 
-> Status: **Fas 2.** Realtime pipeline, entities, discovery and the on-device
+> Status: **Fas 3.** Realtime pipeline, entities, discovery and the on-device
 > agent are in place, plus wifi connect/disconnect/**failed** events, per-client
-> security (WPA2/WPA3/OWE…), per-interface traffic, and SSH-based install. A
-> floor-plan view is on the roadmap below.
+> security (WPA2/WPA3/OWE…), per-interface and **per-client** traffic,
+> SSH-based install, and a **floor-plan view**.
 
 ## Features
 
@@ -79,6 +79,7 @@ OpenWrt*. Add more OpenWrt devices any time via **Configure**.
 | `event` Wifi events | per OpenWrt | `connected` / `disconnected` / `failed` |
 | `device_tracker` | per client | home/not_home + `connected_ap`, `ssid`, `security`, `ip`, `signal`, `rx_rate`, `tx_rate` |
 | `sensor` Signal | per client | dBm, updated every 5 s |
+| `sensor` Download / Upload | per client | cumulative bytes (total_increasing) |
 
 Wifi events are also fired on the HA bus as `pf_openwrt_wifi_event` for
 automations.
@@ -88,14 +89,22 @@ automations.
 An example YAML dashboard (totals, per-AP, client list, signal) is in
 [dashboards/pf_openwrt_dashboard.yaml](dashboards/pf_openwrt_dashboard.yaml).
 
+## Floor plan
+
+A built-in *picture-elements* floor-plan view (AP markers with a live
+client-count number on a drawing of your home) is in
+[`dashboards/pf_openwrt_floorplan.yaml`](dashboards/pf_openwrt_floorplan.yaml);
+see [docs/floorplan.md](docs/floorplan.md).
+
 ## Roadmap
 
 - **Fas 2** (done): wifi connect/disconnect/**failed** events, per-client
   **security**, **per-interface traffic** (octets + bit/s), IP correlation on the
-  tracker, **install over SSH** from the config flow, diagnostics, HACS/hassfest CI.
-- **Fas 3**: a floor-plan view (built-in *picture-elements*: AP icons with a live
-  client-count number on a drawing of your home), per-client cumulative traffic,
-  and optionally a graphical network-topology card.
+  tracker, **install over SSH**, diagnostics, HACS/hassfest CI.
+- **Fas 3** (done): **floor-plan view** (picture-elements), **per-client
+  cumulative traffic** (download/upload bytes).
+- **Later**: a graphical network-topology card (custom frontend), per-SSID
+  breakdowns, long-term statistics tuning.
 
 ## Verifying the agent on the device
 
