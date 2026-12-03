@@ -23,3 +23,7 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          # 'brands' requires the icon/logo to be merged into the
+          # home-assistant/brands repo, which only matters for the default HACS
+          # store. Custom-repository installs work without it, so skip it in CI.
+          ignore: brands
