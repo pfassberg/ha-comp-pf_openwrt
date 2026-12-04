@@ -50,8 +50,11 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Reader: FIFO -> stdout (the socket).
-cat "$FIFO" &
+# Reader: FIFO -> stdout (the socket). When Home Assistant disconnects, socat
+# closes our stdout and this cat dies on EPIPE; tear the whole connection down
+# so no producers linger. This prevents a per-reconnect leak of poll loops that
+# would otherwise keep hitting ath10k concurrently with the next connection.
+( cat "$FIFO" 2>/dev/null; kill 0 2>/dev/null ) &
 
 # emit: copy stdin to the FIFO one whole line at a time (atomic per line).
 emit() {
@@ -61,6 +64,19 @@ emit() {
 }
 
 collect() { ucode -S "$COLLECT" "$1" 2>/dev/null; }
+
+# Wireless passes (hello/snapshot/signals) query iwinfo, which on ath10k reads
+# peer stats from the firmware. Two of those running at once -- e.g. the moment
+# Home Assistant drops and reopens the connection, when an old and a new agent
+# briefly overlap -- can wedge the ath10k firmware and trip the hardware
+# watchdog (a full reboot). Serialise them system-wide with a non-blocking lock:
+# if another pass holds it, skip this tick rather than query ath10k in parallel.
+COLLECT_LOCK="/tmp/pf-openwrt-collect.lock"
+if command -v flock >/dev/null 2>&1; then
+	collect_wifi() { flock -n "$COLLECT_LOCK" ucode -S "$COLLECT" "$1" 2>/dev/null; }
+else
+	collect_wifi() { collect "$1"; }
+fi
 
 lease_host() {
 	# $1 = mac -> prints a JSON string hostname, or null.
@@ -118,10 +134,10 @@ parse_neigh() {
 }
 
 # --- initial state ---------------------------------------------------------
-{ collect hello; collect snapshot; } | emit
+{ collect_wifi hello; collect_wifi snapshot; } | emit
 
 # --- realtime producers ----------------------------------------------------
-( while :; do collect signals; sleep "$SIGNAL_INTERVAL"; done ) | emit &
+( while :; do collect_wifi signals; sleep "$SIGNAL_INTERVAL"; done ) | emit &
 ( while :; do collect traffic; sleep "$TRAFFIC_INTERVAL"; done ) | emit &
 ( while :; do collect stats; sleep "$STATS_INTERVAL"; done ) | emit &
 ( logread -f 2>/dev/null | parse_logread ) | emit &
