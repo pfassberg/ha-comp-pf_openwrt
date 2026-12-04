@@ -91,14 +91,15 @@ class PFStationEntity(Entity):
         connections = set()
         if station and not station.random_mac:
             connections.add((CONNECTION_NETWORK_MAC, station.mac))
+        # Parent the client under the integration hub, not a specific AP:
+        # a roaming client is not owned by one AP, and via_device is read
+        # once at registration so it would otherwise stick on the first AP.
         return DeviceInfo(
             identifiers={(DOMAIN, f"sta_{self._station_id}")},
             connections=connections,
             name=station.name if station else self._station_id,
             manufacturer="Wi-Fi client",
-            via_device=(DOMAIN, station.ap_key)
-            if station and station.ap_key
-            else None,
+            via_device=(DOMAIN, f"{self._controller.entry_id}_summary"),
         )
 
     async def async_added_to_hass(self) -> None:

@@ -52,6 +52,7 @@ async def async_setup_entry(
         async_add_entities(
             [
                 PFStationSignalSensor(controller, station),
+                PFStationConnectedApSensor(controller, station),
                 PFStationTrafficSensor(controller, station, "rx_bytes", "Download"),
                 PFStationTrafficSensor(controller, station, "tx_bytes", "Upload"),
             ]
@@ -203,6 +204,39 @@ class PFStationSignalSensor(PFStationEntity, SensorEntity):
         """Signal is available while the station is connected."""
         station = self._station
         return station is not None and station.connected
+
+
+class PFStationConnectedApSensor(PFStationEntity, SensorEntity):
+    """The access point a wifi client is currently connected to.
+
+    Unlike the device-registry ``via_device`` relationship (which HA reads
+    only when the entity is first registered), this sensor updates live as
+    the client roams between APs, so it is usable in history and automations.
+    """
+
+    _attr_icon = "mdi:access-point-network"
+    _attr_name = "Connected AP"
+
+    def __init__(self, controller: PFOpenWrtController, station: StationState) -> None:
+        """Initialise the sensor."""
+        super().__init__(controller, station)
+        self._attr_unique_id = f"sta_{station.station_id}_connected_ap"
+
+    @property
+    def native_value(self) -> str | None:
+        """Return the current AP name (None when disconnected)."""
+        station = self._station
+        if station is None or not station.connected:
+            return None
+        return station.ap_name
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Expose the SSID and interface alongside the AP name."""
+        station = self._station
+        if station is None or not station.connected:
+            return {}
+        return {"ssid": station.ssid, "interface": station.iface}
 
 
 class PFStationTrafficSensor(PFStationEntity, SensorEntity):
