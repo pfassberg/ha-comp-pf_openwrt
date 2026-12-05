@@ -17,7 +17,9 @@ import logging
 import time
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_HOST,
@@ -25,6 +27,7 @@ from .const import (
     CONF_PORT,
     CONF_TOKEN,
     DEFAULT_PORT,
+    DOMAIN,
     EVENT_WIFI,
     RECONNECT_MAX,
     RECONNECT_MIN,
@@ -48,6 +51,9 @@ from .models import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Bump when the persisted store layout changes.
+STORAGE_VERSION = 1
+
 
 class PFOpenWrtController:
     """Owns all device connections and the global station registry."""
@@ -58,6 +64,14 @@ class PFOpenWrtController:
         self.entry_id = entry_id
         self.devices: dict[str, DeviceState] = {}
         self.stations: dict[str, StationState] = {}
+        # Global MAC -> DHCP hostname map, fed by every device's lease table (only
+        # the lease-holding router knows a client's hostname). It lets a randomised
+        # MAC resolve to its stable dhcp:<host> identity even when the AP that
+        # reports it has no lease of its own, and it is persisted so the identity
+        # survives a restart (otherwise a lease-less AP seen first would recreate
+        # the client under its raw MAC and strand the old device as unavailable).
+        self.mac_hostname: dict[str, str] = {}
+        self._store: Store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}.hosts")
 
         self._connections: dict[str, DeviceConnection] = {}
         self._new_device_cbs: list[Callable[[DeviceState], None]] = []
@@ -65,6 +79,22 @@ class PFOpenWrtController:
         self._new_iface_cbs: list[Callable[[str, str], None]] = []
 
     # ------------------------------------------------------------------ setup
+
+    async def async_load(self) -> None:
+        """Load the persisted MAC -> hostname map before connections start."""
+        data = await self._store.async_load()
+        if isinstance(data, dict) and isinstance(data.get("mac_hostname"), dict):
+            self.mac_hostname = {
+                str(k).lower(): str(v)
+                for k, v in data["mac_hostname"].items()
+                if v
+            }
+
+    @callback
+    def _schedule_save(self) -> None:
+        self._store.async_delay_save(
+            lambda: {"mac_hostname": self.mac_hostname}, 10
+        )
 
     async def async_add_device(self, config: dict) -> None:
         """Start a connection to one OpenWrt device from its config dict."""
@@ -213,29 +243,124 @@ class PFOpenWrtController:
         return sum(1 for s in self.stations.values() if s.connected)
 
     @callback
+    def _learn_hostname(self, mac: str, hostname: str) -> None:
+        """Record a MAC -> hostname mapping and stabilise any live station.
+
+        Learning a hostname for a client currently tracked by its raw (randomised)
+        MAC makes its identity more stable, so migrate the existing entities and
+        device to the dhcp:<host> id instead of leaving them stranded.
+        """
+        mac = mac.lower()
+        hostname = hostname.strip()
+        if not hostname or self.mac_hostname.get(mac) == hostname:
+            return
+        self.mac_hostname[mac] = hostname
+        self._schedule_save()
+        station = self._find_station_by_mac(mac)
+        if station is not None:
+            station.hostname = hostname
+            new_id = compute_station_id(mac, hostname)
+            if station.station_id != new_id and new_id not in self.stations:
+                self._migrate_station(station, new_id)
+            self._signal_station(station.station_id)
+
+    @callback
+    def record_leases(self, leases: list[dict]) -> None:
+        """Ingest a device's DHCP lease table (MAC -> hostname / IP)."""
+        for entry in leases:
+            mac = (entry.get("mac") or "").lower()
+            if not mac:
+                continue
+            host = entry.get("hostname")
+            if host:
+                self._learn_hostname(mac, host)
+            ip = entry.get("ip")
+            if ip:
+                station = self._find_station_by_mac(mac)
+                if station is not None and station.ip != ip:
+                    station.ip = ip
+                    self._signal_station(station.station_id)
+
+    @callback
+    def _migrate_station(self, station: StationState, new_id: str) -> None:
+        """Re-key a station and move its registry entries to ``new_id``."""
+        old_id = station.station_id
+        if old_id == new_id:
+            return
+        self.stations.pop(old_id, None)
+        station.station_id = new_id
+        self.stations[new_id] = station
+        self._migrate_registry(old_id, new_id)
+        _LOGGER.debug("Migrated station identity %s -> %s", old_id, new_id)
+
+    @callback
+    def _migrate_registry(self, old_id: str, new_id: str) -> None:
+        """Rename entity unique_ids and the device identifier old_id -> new_id."""
+        old_prefix = f"sta_{old_id}"
+        new_prefix = f"sta_{new_id}"
+        ent_reg = er.async_get(self.hass)
+        for entity in list(
+            er.async_entries_for_config_entry(ent_reg, self.entry_id)
+        ):
+            uid = entity.unique_id
+            if uid == old_prefix:
+                new_uid = new_prefix
+            elif uid.startswith(f"{old_prefix}_"):
+                new_uid = f"{new_prefix}{uid[len(old_prefix):]}"
+            else:
+                continue
+            # Drop any stale entry already holding the target unique_id (the
+            # orphaned device left behind by an earlier mis-identification).
+            existing = ent_reg.async_get_entity_id(entity.domain, DOMAIN, new_uid)
+            if existing and existing != entity.entity_id:
+                ent_reg.async_remove(existing)
+            ent_reg.async_update_entity(entity.entity_id, new_unique_id=new_uid)
+        dev_reg = dr.async_get(self.hass)
+        old_dev = dev_reg.async_get_device(identifiers={(DOMAIN, old_prefix)})
+        if old_dev is None:
+            return
+        new_dev = dev_reg.async_get_device(identifiers={(DOMAIN, new_prefix)})
+        if new_dev is not None and new_dev.id != old_dev.id:
+            dev_reg.async_remove_device(new_dev.id)
+        dev_reg.async_update_device(
+            old_dev.id, new_identifiers={(DOMAIN, new_prefix)}
+        )
+
+    @callback
     def _get_or_create_station(
         self, mac: str, hostname: str | None
     ) -> tuple[StationState, bool]:
         mac_l = mac.lower()
-        station_id = compute_station_id(mac, hostname)
+        if hostname:
+            self._learn_hostname(mac_l, hostname)
+        # Resolve the most stable identity available: a randomised MAC anchors on
+        # the DHCP hostname, which only the lease-holding router can report, so
+        # fall back to the global map for AP reports that arrive without one.
+        host = hostname or self.mac_hostname.get(mac_l)
+        station_id = compute_station_id(mac_l, host)
         station = self.stations.get(station_id)
         if station is None:
             # Reuse a station already tracking this MAC — e.g. a connect event
             # carried the DHCP hostname (-> dhcp:<host> id) but this signal
             # event did not, which would otherwise create a duplicate.
             station = self._find_station_by_mac(mac_l)
+            if station is not None and station.station_id != station_id:
+                # Its identity just became more stable: migrate rather than strand.
+                self._migrate_station(station, station_id)
         if station is None:
             station = StationState(
                 station_id=station_id,
                 mac=mac_l,
-                random_mac=is_random_mac(mac),
-                hostname=hostname,
+                random_mac=is_random_mac(mac_l),
+                hostname=host,
             )
             self.stations[station_id] = station
             return station, True
         # Keep the current MAC on the station so a randomised MAC that changed
         # on reconnect still resolves to this stable (hostname-based) identity.
         station.mac = mac_l
+        if host and not station.hostname:
+            station.hostname = host
         return station, False
 
     @callback
@@ -577,6 +702,12 @@ class DeviceConnection:
             tx_bytes=msg.get("tx_bytes"),
             connected=True,
         )
+
+    @callback
+    def _on_leases(self, msg: dict) -> None:
+        leases = msg.get("leases")
+        if isinstance(leases, list):
+            self._controller.record_leases(leases)
 
     @callback
     def _on_neigh(self, msg: dict) -> None:

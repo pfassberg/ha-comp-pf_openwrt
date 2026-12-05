@@ -67,10 +67,35 @@ fetch() {
 
 say "installing agent files"
 mkdir -p /usr/libexec
-fetch pf-openwrt-agent   /usr/sbin/pf-openwrt-agent
-fetch pf-openwrt-collect /usr/libexec/pf-openwrt-collect
-fetch pf-openwrt.init    /etc/init.d/pf-openwrt
-chmod +x /usr/sbin/pf-openwrt-agent /usr/libexec/pf-openwrt-collect /etc/init.d/pf-openwrt
+fetch pf-openwrt-agent      /usr/sbin/pf-openwrt-agent
+fetch pf-openwrt-collect    /usr/libexec/pf-openwrt-collect
+fetch pf-openwrt-dhcp-event /usr/libexec/pf-openwrt-dhcp-event
+fetch pf-openwrt.init       /etc/init.d/pf-openwrt
+chmod +x /usr/sbin/pf-openwrt-agent /usr/libexec/pf-openwrt-collect \
+	/usr/libexec/pf-openwrt-dhcp-event /etc/init.d/pf-openwrt
+
+# --- realtime DHCP lease hook (dnsmasq dhcp-script) -------------------------
+# Lets Home Assistant learn a client's MAC -> hostname the instant dnsmasq issues
+# the lease, which is what keeps a randomised-MAC client's identity stable. Only
+# the DHCP-serving router(s) ever fire it; on a dumb AP it is simply never called.
+HOOK=/usr/libexec/pf-openwrt-dhcp-event
+if uci -q get dhcp.@dnsmasq[0] >/dev/null 2>&1; then
+	CUR=$(uci -q get dhcp.@dnsmasq[0].dhcpscript || true)
+	if [ "$CUR" = "$HOOK" ]; then
+		say "realtime DHCP lease hook already configured"
+	elif [ -z "$CUR" ]; then
+		uci set dhcp.@dnsmasq[0].dhcpscript="$HOOK"
+		uci commit dhcp
+		/etc/init.d/dnsmasq restart 2>/dev/null \
+			|| /etc/init.d/dnsmasq reload 2>/dev/null || true
+		say "enabled realtime DHCP lease hook (dnsmasq dhcp-script)"
+	else
+		say "note: dnsmasq dhcpscript already set to '$CUR'; leaving it untouched."
+		say "      to keep realtime leases, call $HOOK from that script."
+	fi
+else
+	say "note: no dnsmasq section found; realtime lease hook skipped"
+fi
 
 # --- uci config -------------------------------------------------------------
 if [ ! -f /etc/config/pf-openwrt ]; then

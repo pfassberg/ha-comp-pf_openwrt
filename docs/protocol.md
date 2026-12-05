@@ -34,6 +34,7 @@ Every message has a type field `t`. Timestamps `ts` are Unix seconds.
 | `sta_signal`     | `mac`, `iface`, `ssid`, `security`, `hostname`, `signal`, `rx_rate`, `tx_rate`, `rx_bytes`, `tx_bytes`, `ts` | Per-client signal (dBm), rates (Mbit/s), cumulative bytes and metadata. Sent every `signal_interval` s (default 5). Also re-enriches ssid/security/hostname for freshly connected clients. |
 | `iface_traffic`  | `ifaces[]`, `ts` | Per-interface octet counters. `ifaces[]` items: `name`, `rx_bytes`, `tx_bytes`. Home Assistant derives average bits/s from the delta. Every `traffic_interval` s (default 5). |
 | `neigh`          | `ip`, `mac`, `state`, `ts` | IP ↔ MAC from `ip monitor neigh`. Correlates a client's IP address. |
+| `leases`         | `leases[]`, `ts` | DHCP lease table from the lease-holding router. `leases[]` items: `mac`, `hostname`, `ip`. Home Assistant builds a global MAC → hostname map from this so a randomised-MAC client resolves to its stable `dhcp:<host>` identity even on a lease-less AP. Sent on connect (full table), on every lease change in real time (via the dnsmasq `dhcp-script` hook, carried through `logread`), and as a slow periodic reconciliation. A single-lease push may carry `hostname: null` (IP-only update). |
 | `stats`          | `load[3]`, `mem_total`, `mem_free`, `uptime`, `ts` | CPU load (1/5/15 min), memory (bytes), uptime (s). Every `stats_interval` s. |
 | `ping`           | — | Keepalive (every 30 s). |
 

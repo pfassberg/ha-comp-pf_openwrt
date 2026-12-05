@@ -282,6 +282,21 @@ function do_traffic() {
 	emit({ t: 'iface_traffic', ifaces: ifaces, ts: now() });
 }
 
+// The DHCP lease table (MAC -> hostname / IP). Only the lease-holding router
+// returns anything; dumb APs have an empty /tmp/dhcp.leases. Home Assistant
+// merges this into a global map so a client on a lease-less AP still resolves to
+// its stable dhcp:<host> identity.
+function do_leases() {
+	let leases = read_leases();
+	let out = [];
+	for (let mac in leases) {
+		let l = leases[mac];
+		if (l.host)
+			push(out, { mac: mac, hostname: l.host, ip: l.ip });
+	}
+	emit({ t: 'leases', leases: out, ts: now() });
+}
+
 let mode = ARGV[0] || 'snapshot';
 if (mode == 'hello')
 	do_hello();
@@ -293,3 +308,5 @@ else if (mode == 'stats')
 	do_stats();
 else if (mode == 'traffic')
 	do_traffic();
+else if (mode == 'leases')
+	do_leases();

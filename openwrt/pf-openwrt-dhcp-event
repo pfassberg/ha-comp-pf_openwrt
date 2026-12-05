@@ -1,0 +1,29 @@
+#!/bin/sh
+# pf-openwrt-dhcp-event — dnsmasq dhcp-script hook.
+#
+# dnsmasq runs this on every DHCP lease change, giving Home Assistant a client's
+# MAC -> hostname mapping in real time (instead of waiting for the agent's slow
+# periodic lease refresh). dnsmasq calls us as:
+#
+#   <action> <mac> <ip> [hostname]
+#
+# where action is add | old | del (plus tftp/arp variants we ignore). We do not
+# deliver to Home Assistant ourselves; we drop a compact marker into the system
+# log, which every running pf-openwrt-agent already follows via `logread -f` and
+# turns into a `leases` NDJSON event. Routing through syslog fans the event out
+# to all connected agents at once and needs no extra IPC.
+case "$1" in
+	add | old) ;;
+	*) exit 0 ;;
+esac
+
+mac="$2"
+ip="$3"
+host="$4"
+[ -n "$mac" ] || exit 0
+
+# "-" is a placeholder so the agent's positional parser stays aligned when the
+# client supplied no hostname (DHCP hostnames never contain spaces or dashes-only
+# is fine as a sentinel because a real host is matched before the sentinel check).
+logger -t pf-openwrt-dhcp "LEASE $mac ${ip:--} ${host:--}"
+exit 0

@@ -15,6 +15,9 @@ COLLECT="${PF_COLLECT:-/usr/libexec/pf-openwrt-collect}"
 SIGNAL_INTERVAL="${PF_SIGNAL_INTERVAL:-5}"
 STATS_INTERVAL="${PF_STATS_INTERVAL:-30}"
 TRAFFIC_INTERVAL="${PF_TRAFFIC_INTERVAL:-5}"
+# Realtime lease changes arrive via the dnsmasq dhcp-script hook (parsed out of
+# logread); this periodic pass is only a slow reconciliation safety net.
+LEASES_INTERVAL="${PF_LEASES_INTERVAL:-600}"
 PING_INTERVAL="${PF_PING_INTERVAL:-30}"
 LEASES="/tmp/dhcp.leases"
 
@@ -95,6 +98,25 @@ mac_of() {
 parse_logread() {
 	while IFS= read -r line; do
 		case "$line" in
+		*"pf-openwrt-dhcp: LEASE "*)
+			# Realtime DHCP lease change from our dnsmasq dhcp-script hook:
+			#   "... pf-openwrt-dhcp: LEASE <mac> <ip|-> <host|->"
+			rest=${line##*pf-openwrt-dhcp: LEASE }
+			# shellcheck disable=SC2086
+			set -- $rest
+			lmac=$(printf '%s' "${1:-}" | tr 'A-F' 'a-f')
+			lip=${2:--}
+			lhost=${3:--}
+			[ "$lip" = "-" ] && lip=""
+			[ -n "$lmac" ] || continue
+			if [ -n "$lhost" ] && [ "$lhost" != "-" ]; then
+				printf '{"t":"leases","leases":[{"mac":"%s","hostname":"%s","ip":"%s"}]}\n' \
+					"$lmac" "$lhost" "$lip"
+			else
+				printf '{"t":"leases","leases":[{"mac":"%s","hostname":null,"ip":"%s"}]}\n' \
+					"$lmac" "$lip"
+			fi
+			;;
 		*AP-STA-CONNECTED*)
 			mac=$(mac_of "$line")
 			ifc=$(printf '%s' "$line" | sed -nE 's/.* ([a-z0-9._-]+): AP-STA-CONNECTED.*/\1/p')
@@ -134,12 +156,16 @@ parse_neigh() {
 }
 
 # --- initial state ---------------------------------------------------------
-{ collect_wifi hello; collect_wifi snapshot; } | emit
+# Emit leases before the snapshot so Home Assistant knows each client's hostname
+# (and can resolve its stable identity) before it first sees the stations.
+{ collect_wifi hello; collect leases; collect_wifi snapshot; } | emit
 
 # --- realtime producers ----------------------------------------------------
 ( while :; do collect_wifi signals; sleep "$SIGNAL_INTERVAL"; done ) | emit &
 ( while :; do collect traffic; sleep "$TRAFFIC_INTERVAL"; done ) | emit &
 ( while :; do collect stats; sleep "$STATS_INTERVAL"; done ) | emit &
+# Leases read only a file (no ubus/iwinfo), so they stay off the wireless lock.
+( while :; do sleep "$LEASES_INTERVAL"; collect leases; done ) | emit &
 ( logread -f 2>/dev/null | parse_logread ) | emit &
 ( ip monitor neigh 2>/dev/null | parse_neigh ) | emit &
 ( while :; do printf '{"t":"ping"}\n'; sleep "$PING_INTERVAL"; done ) | emit &

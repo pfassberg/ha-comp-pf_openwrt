@@ -25,6 +25,9 @@ async def async_setup_entry(
     """Set up PF OpenWrt from a config entry."""
     controller = PFOpenWrtController(hass, entry.entry_id)
     entry.runtime_data = controller
+    # Load the persisted MAC -> hostname map before any connection reports a
+    # station, so lease-less APs resolve clients to their stable identity at once.
+    await controller.async_load()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
