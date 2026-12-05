@@ -132,6 +132,19 @@ class PFDeviceClientCountSensor(PFDeviceEntity, SensorEntity):
         """Count is meaningful only while online."""
         return super().available
 
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """List the names of the clients currently connected to this device."""
+        device = self._device
+        if device is None:
+            return {}
+        clients = sorted(
+            station.name
+            for station in self._controller.stations.values()
+            if station.connected and station.ap_key == device.key
+        )
+        return {"clients": clients}
+
 
 class PFDeviceLoadSensor(PFDeviceEntity, SensorEntity):
     """1-minute load average on a single OpenWrt device."""
