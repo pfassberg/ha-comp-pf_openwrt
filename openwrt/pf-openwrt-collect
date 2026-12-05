@@ -288,13 +288,14 @@ function do_traffic() {
 // its stable dhcp:<host> identity.
 function do_leases() {
 	let leases = read_leases();
-	let out = [];
+	// One small line per lease: the agent writes these straight to the FIFO, so
+	// keeping each line short (<= PIPE_BUF) guarantees atomic, non-interleaved
+	// writes even while other producers emit concurrently.
 	for (let mac in leases) {
 		let l = leases[mac];
 		if (l.host)
-			push(out, { mac: mac, hostname: l.host, ip: l.ip });
+			emit({ t: 'leases', leases: [ { mac: mac, hostname: l.host, ip: l.ip } ], ts: now() });
 	}
-	emit({ t: 'leases', leases: out, ts: now() });
 }
 
 let mode = ARGV[0] || 'snapshot';

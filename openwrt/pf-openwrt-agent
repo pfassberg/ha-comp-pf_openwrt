@@ -93,13 +93,10 @@ trap cleanup EXIT INT TERM
 # cleanup tears down this connection's producers and no poll loops linger.
 ( cat "$FIFO" 2>/dev/null; kill "$MAIN_PID" 2>/dev/null ) &
 
-# emit: copy stdin to the FIFO one whole line at a time (atomic per line).
-emit() {
-	while IFS= read -r l; do
-		[ -n "$l" ] && printf '%s\n' "$l"
-	done >&3
-}
-
+# Producers write whole NDJSON lines straight to the FIFO (fd 3). Each line is a
+# single, small (<= PIPE_BUF) write, so concurrent producers never interleave and
+# no per-producer serialiser process is needed. The one-shot snapshot below is
+# the only large line, and it is written before any producer starts.
 collect() { ucode -S "$COLLECT" "$1" 2>/dev/null; }
 
 # Wireless passes (hello/snapshot/signals) query iwinfo, which can be heavy.
@@ -189,17 +186,38 @@ parse_neigh() {
 
 # --- initial state ---------------------------------------------------------
 # Emit leases before the snapshot so Home Assistant knows each client's hostname
-# (and can resolve its stable identity) before it first sees the stations.
-{ collect_wifi hello; collect leases; collect_wifi snapshot; } | emit
+# (and can resolve its stable identity) before it first sees the stations. This
+# runs before any producer starts, so the large snapshot line has no concurrent
+# writer and cannot interleave.
+{ collect_wifi hello; collect leases; collect_wifi snapshot; } >&3
 
 # --- realtime producers ----------------------------------------------------
-( while :; do collect_wifi signals; sleep "$SIGNAL_INTERVAL"; done ) | emit &
-( while :; do collect traffic; sleep "$TRAFFIC_INTERVAL"; done ) | emit &
-( while :; do collect stats; sleep "$STATS_INTERVAL"; done ) | emit &
-# Leases read only a file (no ubus/iwinfo), so they stay off the wireless lock.
-( while :; do sleep "$LEASES_INTERVAL"; collect leases; done ) | emit &
-( logread -f 2>/dev/null | parse_logread ) | emit &
-( ip monitor neigh 2>/dev/null | parse_neigh ) | emit &
-( while :; do printf '{"t":"ping"}\n'; sleep "$PING_INTERVAL"; done ) | emit &
+# A single periodic loop drives every timed metric off one base tick (the signal
+# interval) and fires the slower ones on their own multiple -- far fewer shell
+# processes than a loop per metric. logread and neigh stay as their own event
+# streams. Everything writes straight to the FIFO (fd 3).
+ratio() { r=$(( $1 / SIGNAL_INTERVAL )); [ "$r" -lt 1 ] && r=1; echo "$r"; }
+TRAF_EVERY=$(ratio "$TRAFFIC_INTERVAL")
+STAT_EVERY=$(ratio "$STATS_INTERVAL")
+PING_EVERY=$(ratio "$PING_INTERVAL")
+LEASE_EVERY=$(ratio "$LEASES_INTERVAL")
+
+periodic() {
+	n=0
+	while :; do
+		collect_wifi signals
+		[ $((n % TRAF_EVERY)) -eq 0 ] && collect traffic
+		[ $((n % STAT_EVERY)) -eq 0 ] && collect stats
+		[ $((n % PING_EVERY)) -eq 0 ] && printf '{"t":"ping"}\n'
+		# Reconciliation only; realtime lease changes arrive via the dhcp hook.
+		[ $((n % LEASE_EVERY)) -eq 0 ] && collect leases
+		n=$((n + 1))
+		sleep "$SIGNAL_INTERVAL"
+	done
+}
+
+periodic >&3 &
+logread -f 2>/dev/null | parse_logread >&3 &
+ip monitor neigh 2>/dev/null | parse_neigh >&3 &
 
 wait
