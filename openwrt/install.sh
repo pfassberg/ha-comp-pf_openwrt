@@ -147,6 +147,14 @@ else
 fi
 
 # --- enable + start ---------------------------------------------------------
+# A pre-0.4.3 agent reboots the router when it is torn down: its cleanup ran
+# `kill 0` from procd's process group (pgid 1), which SIGTERMs pid 1. SIGKILL any
+# running agent first (SIGKILL cannot be trapped, so that buggy cleanup never
+# fires) so the switch to the fixed agent does not trigger one last reboot.
+for p in $(pgrep -f /usr/sbin/pf-openwrt-agent 2>/dev/null); do
+	kill -9 "$p" 2>/dev/null || true
+done
+
 /etc/init.d/pf-openwrt enable
 /etc/init.d/pf-openwrt restart
 

@@ -23,6 +23,33 @@ LEASES="/tmp/dhcp.leases"
 
 log() { logger -t pf-openwrt-agent "$@" 2>/dev/null; }
 
+# Our own process-group id (field 5 of /proc/self/stat, read after the comm
+# field, which is parenthesised and may contain spaces).
+pgid_self() {
+	s=$(cat /proc/self/stat 2>/dev/null) || return 1
+	s=${s#*") "}
+	# remaining fields: state ppid pgrp ...
+	# shellcheck disable=SC2086
+	set -- $s
+	echo "$3"
+}
+
+# --- own process group so teardown can never signal procd ------------------
+# socat EXECs this script inside procd's process group (pgid 1). The disconnect
+# cleanup below uses `kill 0` to reap this connection's background pollers; run
+# from pgid 1 that would SIGTERM pid 1 (procd) and reboot the whole router. Lead
+# our own group instead, so `kill 0` is contained to just this connection.
+if [ "$(pgid_self)" != "$$" ] && command -v setsid >/dev/null 2>&1; then
+	exec setsid "$0" "$@"
+fi
+if [ "$(pgid_self)" = "$$" ]; then
+	OWN_PGROUP=1
+else
+	OWN_PGROUP=0
+	log "warning: not a process-group leader; disconnect cleanup disabled to avoid signalling procd"
+fi
+MAIN_PID=$$
+
 # --- optional token auth (first line from HA) ------------------------------
 if [ -n "$PF_TOKEN" ]; then
 	# Read one line with a short timeout; HA sends {"cmd":"auth","token":"..."}.
@@ -46,18 +73,25 @@ mkfifo "$FIFO" 2>/dev/null || { printf '{"t":"error","error":"fifo"}\n'; exit 1;
 # Hold the write end open for the whole script on fd 3.
 exec 3<>"$FIFO"
 
+killgroup() {
+	# Only ever signal OUR process group. If we are not a group leader (no
+	# setsid), skip it entirely rather than risk hitting procd's group (pgid 1),
+	# which would reboot the router.
+	[ "$OWN_PGROUP" = 1 ] && kill 0 2>/dev/null
+}
+
 cleanup() {
+	trap - EXIT INT TERM
 	exec 3>&- 2>/dev/null
 	rm -f "$FIFO" 2>/dev/null
-	kill 0 2>/dev/null
+	killgroup
 }
 trap cleanup EXIT INT TERM
 
 # Reader: FIFO -> stdout (the socket). When Home Assistant disconnects, socat
-# closes our stdout and this cat dies on EPIPE; tear the whole connection down
-# so no producers linger. This prevents a per-reconnect leak of poll loops that
-# would otherwise keep hitting ath10k concurrently with the next connection.
-( cat "$FIFO" 2>/dev/null; kill 0 2>/dev/null ) &
+# closes our stdout and this cat dies on EPIPE; signal the main process so its
+# cleanup tears down this connection's producers and no poll loops linger.
+( cat "$FIFO" 2>/dev/null; kill "$MAIN_PID" 2>/dev/null ) &
 
 # emit: copy stdin to the FIFO one whole line at a time (atomic per line).
 emit() {
@@ -68,12 +102,10 @@ emit() {
 
 collect() { ucode -S "$COLLECT" "$1" 2>/dev/null; }
 
-# Wireless passes (hello/snapshot/signals) query iwinfo, which on ath10k reads
-# peer stats from the firmware. Two of those running at once -- e.g. the moment
-# Home Assistant drops and reopens the connection, when an old and a new agent
-# briefly overlap -- can wedge the ath10k firmware and trip the hardware
-# watchdog (a full reboot). Serialise them system-wide with a non-blocking lock:
-# if another pass holds it, skip this tick rather than query ath10k in parallel.
+# Wireless passes (hello/snapshot/signals) query iwinfo, which can be heavy.
+# Serialise them system-wide with a non-blocking lock so overlapping agents
+# (around an HA reconnect) don't run several iwinfo passes at once -- if another
+# pass holds the lock, skip this tick rather than pile on.
 COLLECT_LOCK="/tmp/pf-openwrt-collect.lock"
 if command -v flock >/dev/null 2>&1; then
 	collect_wifi() { flock -n "$COLLECT_LOCK" ucode -S "$COLLECT" "$1" 2>/dev/null; }
